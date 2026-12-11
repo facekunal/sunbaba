@@ -14,4 +14,10 @@ open build/Sunbaba.app
 
 A waveform icon appears in the menu bar. Its menu has a Quit item. The app has no Dock icon or window.
 
+Hold **Control-Option-Space** (⌃⌥Space) to talk, in any app. For now a press and a release are only logged; dictation hooks in as the other V0 pieces land. The shortcut needs no Accessibility or Input Monitoring permission. To watch the log:
+
+```sh
+log stream --predicate 'subsystem == "com.facekunal.sunbaba"'
+```
+
 For quick iteration you can also run `swift run`, or open `Package.swift` in Xcode. Use the `.app` from `scripts/build-app.sh` when testing anything that needs a permission (microphone, accessibility), because macOS grants those to the app bundle.

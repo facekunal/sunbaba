@@ -1,0 +1,10 @@
+import os
+
+/// App loggers. View with:
+///   log stream --predicate 'subsystem == "com.facekunal.sunbaba"'
+/// Never log audio or transcript text.
+enum Log {
+    private static let subsystem = "com.facekunal.sunbaba"
+
+    static let hotKey = Logger(subsystem: subsystem, category: "hotkey")
+}
