@@ -8,6 +8,7 @@ import AppKit
 final class MenuBarController {
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
+    private let hotKeyHintItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
     init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -22,6 +23,11 @@ final class MenuBarController {
         let titleItem = NSMenuItem(title: "Sunbaba", action: nil, keyEquivalent: "")
         titleItem.isEnabled = false
         menu.addItem(titleItem)
+
+        hotKeyHintItem.isEnabled = false
+        hotKeyHintItem.isHidden = true
+        menu.addItem(hotKeyHintItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
@@ -33,5 +39,11 @@ final class MenuBarController {
         menu.addItem(quitItem)
 
         statusItem.menu = menu
+    }
+
+    /// Shows how to start dictation, or why the shortcut isn't available.
+    func setHotKeyHint(_ text: String) {
+        hotKeyHintItem.title = text
+        hotKeyHintItem.isHidden = false
     }
 }
