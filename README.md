@@ -64,4 +64,6 @@ defaults write com.facekunal.sunbaba transcription.modelVariant openai_whisper-s
 defaults delete com.facekunal.sunbaba transcription.modelVariant   # back to the recommended model
 ```
 
+To check a build end to end before calling V0 done, follow [the acceptance check](docs/acceptance-check.md).
+
 For quick iteration you can also run `swift run`, or open `Package.swift` in Xcode. Use the `.app` from `scripts/build-app.sh` when testing anything that needs a permission (microphone, accessibility), because macOS grants those to the app bundle.
