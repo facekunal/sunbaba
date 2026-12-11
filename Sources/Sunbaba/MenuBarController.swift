@@ -10,7 +10,6 @@ final class MenuBarController {
     private let menu = NSMenu()
     private let hotKeyHintItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let lastTranscriptItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
     init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -26,7 +25,7 @@ final class MenuBarController {
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
-        for item in [hotKeyHintItem, statusLineItem, lastTranscriptItem] {
+        for item in [hotKeyHintItem, statusLineItem] {
             item.isEnabled = false
             item.isHidden = true
             menu.addItem(item)
@@ -56,15 +55,5 @@ final class MenuBarController {
     func setStatus(_ text: String?) {
         statusLineItem.title = text ?? ""
         statusLineItem.isHidden = (text == nil)
-    }
-
-    /// Shows the most recent transcript in the menu, shortened. It lives in
-    /// memory only and is a stand-in until pasting at the cursor lands.
-    func setLastTranscript(_ text: String) {
-        let maxLength = 60
-        let shortened = text.count > maxLength ? String(text.prefix(maxLength)) + "…" : text
-        lastTranscriptItem.title = "Last: \u{201C}\(shortened)\u{201D}"
-        lastTranscriptItem.toolTip = text
-        lastTranscriptItem.isHidden = text.isEmpty
     }
 }
