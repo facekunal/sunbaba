@@ -33,6 +33,24 @@ To watch the log:
 log stream --predicate 'subsystem == "com.facekunal.sunbaba"'
 ```
 
+Each dictation logs one timing line under the `latency` category, from releasing the shortcut to the text arriving:
+
+```
+Dictation 3 (4.21 s of audio): stop 4 ms, transcribe 812 ms, paste 9 ms, total 825 ms
+```
+
+- **stop:** stopping the microphone and collecting the audio.
+- **transcribe:** speech to text, including any wait behind an earlier dictation still transcribing.
+- **paste:** putting the text on the clipboard and sending Command-V (or only copying it, without Accessibility).
+
+A separate line times the microphone starting after the shortcut is pressed. To see only timings:
+
+```sh
+log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'
+```
+
+Logs record lengths and timings only, never audio or transcript text.
+
 ### Speech model
 
 On first launch Sunbaba downloads the speech model WhisperKit recommends for your Mac's chip (several hundred MB to over 1 GB) into `~/Library/Application Support/Sunbaba/Models`, and loads it into memory, where it stays between dictations. While it downloads, the menu bar icon is a down arrow and the menu shows "Downloading speech model…" with a percentage, then "Loading speech model…" until it's ready. A dictation made during the download is dropped, with a note in the menu.

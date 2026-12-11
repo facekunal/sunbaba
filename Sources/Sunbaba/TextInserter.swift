@@ -11,8 +11,10 @@ import Carbon.HIToolbox
 @MainActor
 final class TextInserter {
     enum Outcome {
-        /// Pasted at the cursor; the previous clipboard was put back if possible.
-        case pasted
+        /// Pasted at the cursor; the previous clipboard was put back if
+        /// possible. `sentAt` is when Command-V went out, before the wait
+        /// to restore the clipboard.
+        case pasted(sentAt: ContinuousClock.Instant)
         /// Accessibility isn't allowed, so the text was only copied.
         case copiedOnly
     }
@@ -45,6 +47,7 @@ final class TextInserter {
         let ourChangeCount = pasteboard.changeCount
 
         Self.sendCommandV()
+        let sentAt = ContinuousClock.now
 
         try? await Task.sleep(for: Self.restoreDelay)
 
@@ -52,7 +55,7 @@ final class TextInserter {
         if pasteboard.changeCount == ourChangeCount {
             Self.restore(saved, to: pasteboard)
         }
-        return .pasted
+        return .pasted(sentAt: sentAt)
     }
 
     /// Shows macOS's own prompt to allow Accessibility, once per launch.
