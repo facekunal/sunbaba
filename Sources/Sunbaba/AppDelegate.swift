@@ -59,11 +59,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startDictation() {
         Log.hotKey.info("Hold-to-talk pressed")
+        let pressed = ContinuousClock.now
         Task { @MainActor in
             do {
                 try await self.audioCapture.start()
                 if self.audioCapture.isCapturing {
-                    Log.audio.info("Microphone capture started")
+                    let elapsed = DictationTimings.milliseconds(ContinuousClock.now - pressed)
+                    Log.latency.info("Microphone started \(elapsed, privacy: .public) ms after the shortcut was pressed")
                 }
                 self.updateIndicator()
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
@@ -81,13 +83,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func stopDictation() {
         Log.hotKey.info("Hold-to-talk released")
+        var timings = DictationTimings(released: .now)
         guard let audio = audioCapture.stop() else {
             updateIndicator()
             return
         }
+        timings.micStopped = .now
         // Only the length is logged, never the audio itself.
         Log.audio.info("Microphone released after \(audio.duration, format: .fixed(precision: 2), privacy: .public) s (\(audio.samples.count, privacy: .public) samples)")
-        transcribe(audio)
+        transcribe(audio, timings: timings)
     }
 
     /// Loads the model at launch so the first dictation doesn't wait for
@@ -143,22 +147,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func transcribe(_ audio: CapturedAudio) {
+    private func transcribe(_ audio: CapturedAudio, timings: DictationTimings) {
         pendingTranscriptions += 1
         updateIndicator()
         Task { @MainActor in
+            var timings = timings
             defer {
                 self.pendingTranscriptions -= 1
                 self.updateIndicator()
+                // Only times are logged, never the audio or the text.
+                Log.latency.info("Dictation \(timings.number, privacy: .public) (\(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio): \(timings.summary, privacy: .public)")
             }
-            let started = Date()
             do {
                 let text = try await self.transcriber.transcribe(audio)
-                let elapsed = Date().timeIntervalSince(started)
-                // Only lengths and timings are logged, never the text.
-                Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(text.count, privacy: .public) characters in \(elapsed, format: .fixed(precision: 2), privacy: .public) s")
+                timings.transcribed = .now
+                // Only lengths are logged, never the text.
+                Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(text.count, privacy: .public) characters")
                 if !text.isEmpty {
-                    await self.insert(text)
+                    timings.placed = await self.insert(text)
                 }
             } catch Transcriber.TranscriberError.notReady {
                 Log.transcription.error("Dictation dropped: the speech model isn't ready")
@@ -172,15 +178,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func insert(_ text: String) async {
+    /// Pastes or copies the text, and returns when it reached the cursor
+    /// or the clipboard, for the latency log.
+    private func insert(_ text: String) async -> ContinuousClock.Instant {
         switch await textInserter.insert(text) {
-        case .pasted:
+        case .pasted(let sentAt):
             Log.transcription.info("Pasted \(text.count, privacy: .public) characters at the cursor")
             menuBar?.setStatus(nil)
+            return sentAt
         case .copiedOnly:
+            let copiedAt = ContinuousClock.now
             Log.transcription.error("Accessibility isn't allowed; copied the text instead of pasting")
             menuBar?.setStatus("Copied. Allow Accessibility to paste automatically")
             refreshPermissions()
+            return copiedAt
         }
     }
 

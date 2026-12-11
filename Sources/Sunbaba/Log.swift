@@ -10,4 +10,5 @@ enum Log {
     static let audio = Logger(subsystem: subsystem, category: "audio")
     static let transcription = Logger(subsystem: subsystem, category: "transcription")
     static let permissions = Logger(subsystem: subsystem, category: "permissions")
+    static let latency = Logger(subsystem: subsystem, category: "latency")
 }
