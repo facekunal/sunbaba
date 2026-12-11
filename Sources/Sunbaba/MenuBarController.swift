@@ -6,6 +6,36 @@ import AppKit
 /// model download) hook in here: they add menu items or change the icon.
 @MainActor
 final class MenuBarController {
+    /// What the menu bar icon shows.
+    enum Indicator: Equatable {
+        case idle
+        case listening
+        case processing
+
+        fileprivate var symbolName: String {
+            switch self {
+            case .idle: return "waveform"
+            case .listening: return "mic.fill"
+            case .processing: return "ellipsis.circle"
+            }
+        }
+
+        fileprivate var label: String {
+            switch self {
+            case .idle: return "Sunbaba"
+            case .listening: return "Sunbaba: listening"
+            case .processing: return "Sunbaba: transcribing"
+            }
+        }
+
+        /// Listening is tinted red so it reads at a glance, like the
+        /// system's own recording indicators. The others follow the menu
+        /// bar's light or dark appearance.
+        fileprivate var tint: NSColor? {
+            self == .listening ? .systemRed : nil
+        }
+    }
+
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
     private let hotKeyHintItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -14,12 +44,7 @@ final class MenuBarController {
     init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
-        if let button = statusItem.button {
-            let image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Sunbaba")
-            image?.isTemplate = true
-            button.image = image
-            button.toolTip = "Sunbaba"
-        }
+        setIndicator(.idle)
 
         let titleItem = NSMenuItem(title: "Sunbaba", action: nil, keyEquivalent: "")
         titleItem.isEnabled = false
@@ -55,5 +80,16 @@ final class MenuBarController {
     func setStatus(_ text: String?) {
         statusLineItem.title = text ?? ""
         statusLineItem.isHidden = (text == nil)
+    }
+
+    /// Switches the menu bar icon between idle, listening and processing.
+    func setIndicator(_ indicator: Indicator) {
+        guard let button = statusItem.button else { return }
+        let image = NSImage(systemSymbolName: indicator.symbolName, accessibilityDescription: indicator.label)
+        image?.isTemplate = true
+        button.image = image
+        button.contentTintColor = indicator.tint
+        button.toolTip = indicator.label
+        button.setAccessibilityLabel(indicator.label)
     }
 }
