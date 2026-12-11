@@ -7,4 +7,5 @@ enum Log {
     private static let subsystem = "com.facekunal.sunbaba"
 
     static let hotKey = Logger(subsystem: subsystem, category: "hotkey")
+    static let audio = Logger(subsystem: subsystem, category: "audio")
 }

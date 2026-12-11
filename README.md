@@ -14,7 +14,7 @@ open build/Sunbaba.app
 
 A waveform icon appears in the menu bar. Its menu has a Quit item. The app has no Dock icon or window.
 
-Hold **Control-Option-Space** (⌃⌥Space) to talk, in any app. For now a press and a release are only logged; dictation hooks in as the other V0 pieces land. The shortcut needs no Accessibility or Input Monitoring permission. To watch the log:
+Hold **Control-Option-Space** (⌃⌥Space) to talk, in any app. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. For now only the recording's length is logged; transcription hooks in as the other V0 pieces land. The shortcut needs no Accessibility or Input Monitoring permission. To watch the log:
 
 ```sh
 log stream --predicate 'subsystem == "com.facekunal.sunbaba"'
