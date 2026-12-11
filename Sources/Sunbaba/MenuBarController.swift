@@ -5,7 +5,7 @@ import AppKit
 /// Later V0 pieces (hotkey, listening/processing indicator, permissions,
 /// model download) hook in here: they add menu items or change the icon.
 @MainActor
-final class MenuBarController {
+final class MenuBarController: NSObject, NSMenuDelegate {
     /// What the menu bar icon shows.
     enum Indicator: Equatable {
         case idle
@@ -40,9 +40,17 @@ final class MenuBarController {
     private let menu = NSMenu()
     private let hotKeyHintItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let permissionsSeparator = NSMenuItem.separator()
+    private var permissionItems: [NSMenuItem] = []
 
-    init() {
+    /// Called just before the menu opens, so its contents can be refreshed.
+    var onMenuWillOpen: (() -> Void)?
+    /// Called when a "Allow …" permission item is chosen.
+    var onPermissionChosen: ((Permission) -> Void)?
+
+    override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        super.init()
 
         setIndicator(.idle)
 
@@ -56,6 +64,9 @@ final class MenuBarController {
             menu.addItem(item)
         }
 
+        permissionsSeparator.isHidden = true
+        menu.addItem(permissionsSeparator)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
@@ -66,7 +77,14 @@ final class MenuBarController {
         quitItem.target = NSApp
         menu.addItem(quitItem)
 
+        menu.delegate = self
         statusItem.menu = menu
+    }
+
+    // MARK: - NSMenuDelegate
+
+    func menuWillOpen(_ menu: NSMenu) {
+        onMenuWillOpen?()
     }
 
     /// Shows how to start dictation, or why the shortcut isn't available.
@@ -91,5 +109,35 @@ final class MenuBarController {
         button.contentTintColor = indicator.tint
         button.toolTip = indicator.label
         button.setAccessibilityLabel(indicator.label)
+    }
+
+    /// Lists the permissions that still need granting, each as an item that
+    /// fixes it. An empty list hides the section.
+    func setMissingPermissions(_ missing: [Permission]) {
+        for item in permissionItems {
+            menu.removeItem(item)
+        }
+        permissionItems = missing.map { permission in
+            let item = NSMenuItem(
+                title: "Allow \(permission.name) \(permission.reason)…",
+                action: #selector(permissionItemChosen(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = permission
+            item.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+            return item
+        }
+        var index = menu.index(of: permissionsSeparator) + 1
+        for item in permissionItems {
+            menu.insertItem(item, at: index)
+            index += 1
+        }
+        permissionsSeparator.isHidden = missing.isEmpty
+    }
+
+    @objc private func permissionItemChosen(_ sender: NSMenuItem) {
+        guard let permission = sender.representedObject as? Permission else { return }
+        onPermissionChosen?(permission)
     }
 }

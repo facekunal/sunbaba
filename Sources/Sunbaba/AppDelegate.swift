@@ -16,6 +16,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menuBar = MenuBarController()
         self.menuBar = menuBar
 
+        menuBar.onMenuWillOpen = { [weak self] in self?.refreshPermissions() }
+        menuBar.onPermissionChosen = { [weak self] permission in
+            Task { @MainActor in
+                await PermissionRequester.request(permission)
+                self?.refreshPermissions()
+            }
+        }
+        refreshPermissions()
+
         hotKey.onPress = { [weak self] in self?.startDictation() }
         hotKey.onRelease = { [weak self] in self?.stopDictation() }
 
@@ -50,8 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 self.updateIndicator()
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
-                // Guiding the user to System Settings comes with the permission setup issue.
                 Log.audio.error("Microphone access is denied")
+                self.updateIndicator()
+                // The key is still held, but nothing is recording, so say why.
+                await PermissionRequester.explain(.microphone)
+                self.refreshPermissions()
             } catch {
                 Log.audio.error("Couldn't start microphone capture: \(String(describing: error), privacy: .public)")
             }
@@ -116,6 +128,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .copiedOnly:
             Log.transcription.error("Accessibility isn't allowed; copied the text instead of pasting")
             menuBar?.setStatus("Copied. Allow Accessibility to paste automatically")
+            refreshPermissions()
+        }
+    }
+
+    /// Lists any missing permissions in the menu. Called at launch, each
+    /// time the menu opens and after a permission is asked for, so the list
+    /// clears as soon as the user turns a permission on in System Settings.
+    private func refreshPermissions() {
+        let missing = Permission.missing
+        menuBar?.setMissingPermissions(missing)
+        if !missing.isEmpty {
+            let names = missing.map { $0.name }.joined(separator: ", ")
+            Log.permissions.debug("Missing permissions: \(names, privacy: .public)")
         }
     }
 
