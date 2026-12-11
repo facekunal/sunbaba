@@ -11,12 +11,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         case idle
         case listening
         case processing
+        /// First run, while the speech model downloads.
+        case downloading
 
         fileprivate var symbolName: String {
             switch self {
             case .idle: return "waveform"
             case .listening: return "mic.fill"
             case .processing: return "ellipsis.circle"
+            case .downloading: return "arrow.down.circle"
             }
         }
 
@@ -25,6 +28,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             case .idle: return "Sunbaba"
             case .listening: return "Sunbaba: listening"
             case .processing: return "Sunbaba: transcribing"
+            case .downloading: return "Sunbaba: downloading the speech model"
             }
         }
 
@@ -40,6 +44,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let menu = NSMenu()
     private let hotKeyHintItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let tryAgainItem = NSMenuItem(title: "Try Again", action: nil, keyEquivalent: "")
     private let permissionsSeparator = NSMenuItem.separator()
     private var permissionItems: [NSMenuItem] = []
 
@@ -47,6 +52,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onMenuWillOpen: (() -> Void)?
     /// Called when a "Allow …" permission item is chosen.
     var onPermissionChosen: ((Permission) -> Void)?
+    /// Called when Try Again is chosen, after the speech model failed.
+    var onTryAgain: (() -> Void)?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -63,6 +70,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             item.isHidden = true
             menu.addItem(item)
         }
+
+        tryAgainItem.action = #selector(tryAgainChosen(_:))
+        tryAgainItem.target = self
+        tryAgainItem.isHidden = true
+        menu.addItem(tryAgainItem)
 
         permissionsSeparator.isHidden = true
         menu.addItem(permissionsSeparator)
@@ -100,7 +112,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         statusLineItem.isHidden = (text == nil)
     }
 
-    /// Switches the menu bar icon between idle, listening and processing.
+    /// Shows or hides the Try Again item, offered after the speech model
+    /// fails to download or load.
+    func setTryAgainVisible(_ visible: Bool) {
+        tryAgainItem.isHidden = !visible
+    }
+
+    @objc private func tryAgainChosen(_ sender: NSMenuItem) {
+        onTryAgain?()
+    }
+
+    /// Switches the menu bar icon between idle, listening, processing and
+    /// downloading.
     func setIndicator(_ indicator: Indicator) {
         guard let button = statusItem.button else { return }
         let image = NSImage(systemSymbolName: indicator.symbolName, accessibilityDescription: indicator.label)

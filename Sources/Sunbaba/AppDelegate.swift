@@ -11,6 +11,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Dictations recorded but not yet pasted. More than one can be in
     /// flight if the key is pressed again while the last is transcribing.
     private var pendingTranscriptions = 0
+    /// True from the start of loading the speech model until it's ready
+    /// or has failed.
+    private var isLoadingModel = false
+    /// True while the speech model downloads on first run.
+    private var isDownloadingModel = false
+    /// The download percent last shown, to update the menu only when it changes.
+    private var shownDownloadPercent: Int?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menuBar = MenuBarController()
@@ -23,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.refreshPermissions()
             }
         }
+        menuBar.onTryAgain = { [weak self] in self?.loadSpeechModel() }
         refreshPermissions()
 
         hotKey.onPress = { [weak self] in self?.startDictation() }
@@ -82,17 +90,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         transcribe(audio)
     }
 
-    /// Loads the model at launch so the first dictation doesn't wait for it.
+    /// Loads the model at launch so the first dictation doesn't wait for
+    /// it. On first run this downloads it, with progress in the menu. Also
+    /// called by Try Again after a failure.
     private func loadSpeechModel() {
+        guard !isLoadingModel else { return }
+        isLoadingModel = true
+        shownDownloadPercent = nil
+        menuBar?.setTryAgainVisible(false)
         menuBar?.setStatus("Loading speech model…")
         Task { @MainActor in
             do {
-                try await self.transcriber.prepare()
+                try await self.transcriber.prepare { phase in
+                    Task { @MainActor in self.show(phase) }
+                }
                 self.menuBar?.setStatus(nil)
+            } catch Transcriber.TranscriberError.downloadFailed(let error) {
+                Log.transcription.error("Couldn't download the speech model: \(String(describing: error), privacy: .public)")
+                self.menuBar?.setStatus("Couldn't download the speech model")
+                self.menuBar?.setTryAgainVisible(true)
             } catch {
                 Log.transcription.error("Couldn't load the speech model: \(String(describing: error), privacy: .public)")
-                self.menuBar?.setStatus("Speech model unavailable")
+                self.menuBar?.setStatus("Couldn't load the speech model")
+                self.menuBar?.setTryAgainVisible(true)
             }
+            self.isLoadingModel = false
+            self.isDownloadingModel = false
+            self.updateIndicator()
+        }
+    }
+
+    /// Shows download progress in whole percents, so the menu isn't
+    /// redrawn for every chunk.
+    private func show(_ phase: Transcriber.LoadPhase) {
+        // A progress update can arrive after the load has ended; ignore it.
+        guard isLoadingModel else { return }
+        switch phase {
+        case .downloading(let fraction):
+            let percent = Int((min(max(fraction, 0), 1) * 100).rounded(.down))
+            if percent != shownDownloadPercent {
+                shownDownloadPercent = percent
+                menuBar?.setStatus("Downloading speech model… \(percent)%")
+            }
+            if !isDownloadingModel {
+                isDownloadingModel = true
+                updateIndicator()
+            }
+        case .loading:
+            menuBar?.setStatus("Loading speech model…")
+            isDownloadingModel = false
+            updateIndicator()
         }
     }
 
@@ -113,6 +160,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !text.isEmpty {
                     await self.insert(text)
                 }
+            } catch Transcriber.TranscriberError.notReady {
+                Log.transcription.error("Dictation dropped: the speech model isn't ready")
+                self.menuBar?.setStatus(self.isDownloadingModel
+                    ? "Speech model is still downloading. Try again when it's done"
+                    : "Speech model isn't ready. Choose Try Again in the menu")
             } catch {
                 Log.transcription.error("Transcription failed: \(String(describing: error), privacy: .public)")
             }
@@ -153,6 +205,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             indicator = .listening
         } else if pendingTranscriptions > 0 {
             indicator = .processing
+        } else if isDownloadingModel {
+            indicator = .downloading
         } else {
             indicator = .idle
         }

@@ -8,7 +8,18 @@ import WhisperKit
 /// and tokenizer live in Application Support and load with no network.
 actor Transcriber {
     enum TranscriberError: Error {
+        /// The model hasn't finished downloading, or its download failed.
         case notReady
+        /// The first-run download failed, for example with no network.
+        case downloadFailed(Error)
+    }
+
+    /// What `prepare` is doing, for showing progress.
+    enum LoadPhase: Sendable {
+        /// First run only. `fraction` goes from 0 to 1.
+        case downloading(fraction: Double)
+        /// Loading the downloaded model into memory.
+        case loading
     }
 
     private enum DefaultsKey {
@@ -23,6 +34,7 @@ actor Transcriber {
 
     private var whisperKit: WhisperKit?
     private var loadTask: Task<WhisperKit, Error>?
+    private var isDownloading = false
 
     /// Where models and tokenizers are kept.
     static var modelsDirectory: URL {
@@ -40,17 +52,25 @@ actor Transcriber {
 
     var isReady: Bool { whisperKit != nil }
 
-    /// Downloads the model if needed and loads it. Safe to call more than
-    /// once; later calls wait for the first load.
-    func prepare() async throws {
-        _ = try await loadedWhisperKit()
+    /// Downloads the model if needed and loads it, reporting progress to
+    /// `onPhase`. Safe to call again after a failure to retry: an
+    /// interrupted download picks up from the files already fetched.
+    /// While a load is running, later calls wait for it.
+    func prepare(onPhase: (@Sendable (LoadPhase) -> Void)? = nil) async throws {
+        _ = try await loadedWhisperKit(onPhase: onPhase)
     }
 
     /// Transcribes in-memory audio. Returns an empty string for silence or
     /// clips too short to be speech.
     func transcribe(_ audio: CapturedAudio) async throws -> String {
         guard audio.duration >= Self.minimumDuration else { return "" }
-        let whisperKit = try await loadedWhisperKit()
+        // Wait for a model that's loading from disk, which takes seconds,
+        // but not for a download, which can take minutes, and don't start
+        // one here: retrying a failed download is the user's choice.
+        if whisperKit == nil, isDownloading || loadTask == nil {
+            throw TranscriberError.notReady
+        }
+        let whisperKit = try await loadedWhisperKit(onPhase: nil)
 
         let options = DecodingOptions(
             verbose: false,
@@ -64,11 +84,11 @@ actor Transcriber {
         return Self.clean(results.map(\.text).joined(separator: " "))
     }
 
-    private func loadedWhisperKit() async throws -> WhisperKit {
+    private func loadedWhisperKit(onPhase: (@Sendable (LoadPhase) -> Void)?) async throws -> WhisperKit {
         if let whisperKit { return whisperKit }
         if let loadTask { return try await loadTask.value }
 
-        let task = Task { try await Self.load() }
+        let task = Task { try await self.load(onPhase: onPhase) }
         loadTask = task
         do {
             let loaded = try await task.value
@@ -82,13 +102,13 @@ actor Transcriber {
         }
     }
 
-    private static func load() async throws -> WhisperKit {
+    private func load(onPhase: (@Sendable (LoadPhase) -> Void)?) async throws -> WhisperKit {
         let defaults = UserDefaults.standard
         let fileManager = FileManager.default
-        let base = modelsDirectory
+        let base = Self.modelsDirectory
         try fileManager.createDirectory(at: base, withIntermediateDirectories: true)
 
-        let variant = modelVariant
+        let variant = Self.modelVariant
         let folder: URL
         if defaults.string(forKey: DefaultsKey.downloadedVariant) == variant,
            let savedPath = defaults.string(forKey: DefaultsKey.downloadedFolder),
@@ -96,12 +116,26 @@ actor Transcriber {
             folder = URL(fileURLWithPath: savedPath, isDirectory: true)
             Log.transcription.info("Using downloaded model \(variant, privacy: .public)")
         } else {
-            // Progress UI for this first download comes with the model download issue.
             Log.transcription.info("Downloading model \(variant, privacy: .public)")
-            folder = try await WhisperKit.download(variant: variant, downloadBase: base)
+            isDownloading = true
+            defer { isDownloading = false }
+            onPhase?(.downloading(fraction: 0))
+            let started = Date()
+            do {
+                folder = try await WhisperKit.download(variant: variant, downloadBase: base) { progress in
+                    onPhase?(.downloading(fraction: progress.fractionCompleted))
+                }
+            } catch {
+                throw TranscriberError.downloadFailed(error)
+            }
+            // Saved only once the download has finished, so an interrupted
+            // one is downloaded again (resuming) at the next launch.
             defaults.set(variant, forKey: DefaultsKey.downloadedVariant)
             defaults.set(folder.path, forKey: DefaultsKey.downloadedFolder)
+            Log.transcription.info("Model downloaded in \(Date().timeIntervalSince(started), format: .fixed(precision: 1), privacy: .public) s")
         }
+
+        onPhase?(.loading)
 
         let started = Date()
         let config = WhisperKitConfig(
