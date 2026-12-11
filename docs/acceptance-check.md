@@ -1,0 +1,104 @@
+# V0 acceptance check
+
+Step-by-step checks for [issue #11](https://github.com/facekunal/sunbaba/issues/11). Run them on a real Mac, in order, and paste the results table at the end into the issue.
+
+None of the V0 code had been compiled before this check, so part 1 may turn up build errors.
+
+## 1. Build
+
+1. Check the tools: `xcodebuild -version` should show Xcode 15.3 or later, and `sw_vers` macOS 14 or later. If `xcodebuild` points at the Command Line Tools instead of Xcode, run `sudo xcode-select -s /Applications/Xcode.app`.
+2. Get the latest code: `git clone https://github.com/facekunal/sunbaba && cd sunbaba` (or `git pull` in an existing clone).
+3. Fetch dependencies: `swift package resolve`. This downloads WhisperKit from GitHub.
+4. Build: `scripts/build-app.sh`. It should end with `Built …/build/Sunbaba.app`.
+5. If the build fails, open `Package.swift` in Xcode (`open Package.swift`) and build there (⌘B): its error list is easier to read than the terminal. The areas most likely to need a fix on a first build:
+   - Swift concurrency errors (`Sendable`, `@MainActor`, actor isolation), mostly in `AppDelegate.swift`, `Transcriber.swift` and `AudioCapture.swift`.
+   - WhisperKit API mismatches (argument labels on `DecodingOptions`, `WhisperKitConfig` or `WhisperKit.download`) in `Transcriber.swift`. The package pins WhisperKit 1.1.x.
+   - AppKit protocol conformance (`NSMenuDelegate`) in `MenuBarController.swift`.
+
+   Copy the full error text (file, line and message) into a new issue or a message to Claude, and fix before going on.
+
+## 2. Start from a clean first run
+
+So the check covers first launch, clear what earlier runs left behind:
+
+```sh
+tccutil reset Microphone com.facekunal.sunbaba
+tccutil reset Accessibility com.facekunal.sunbaba
+rm -rf ~/Library/Application\ Support/Sunbaba/Models
+defaults delete com.facekunal.sunbaba 2>/dev/null || true
+```
+
+Keep a Terminal window open with the log while you test:
+
+```sh
+log stream --predicate 'subsystem == "com.facekunal.sunbaba"'
+```
+
+The build is signed ad hoc, so macOS can treat each rebuild as a new app. If pasting stops working after a rebuild, remove Sunbaba from System Settings > Privacy & Security > Accessibility and allow it again.
+
+## 3. First launch
+
+1. `open build/Sunbaba.app`.
+2. The menu bar icon should be a down arrow, and its menu should show "Downloading speech model…" with a rising percentage, then "Loading speech model…", then the waveform icon. Note how long the download took (the log line "Model downloaded in … s").
+3. The menu should list "Allow Microphone…" and "Allow Accessibility…". Choose each: allow the microphone in macOS's prompt, and turn Sunbaba on in the Accessibility pane that opens. Reopen the menu: both items should be gone.
+4. The menu should say "Hold ⌃⌥Space to talk". If it says the shortcut is used by another app, note which app and stop here: the shortcut needs changing first.
+
+## 4. Works in a browser, a code editor and a chat app
+
+In each app, click into a text field, copy something to the clipboard first (any word), then hold ⌃⌥Space, say a sentence, and let go.
+
+- [ ] **Browser** (Safari or Chrome, for example a search box or a Google Doc): the sentence appears at the cursor.
+- [ ] **Code editor** (VS Code, Xcode or similar): the sentence appears at the cursor.
+- [ ] **Chat app** (Slack, Messages or similar): the sentence appears in the message box and is not sent.
+- [ ] After each one, ⌘V pastes the word you copied before, so the clipboard was put back.
+- [ ] While holding the shortcut the icon is a red microphone, then a circled ellipsis, then the waveform again.
+
+## 5. Latency on a 10-second clip
+
+1. In Terminal, show only timings: `log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'`.
+2. In any text field, hold the shortcut and speak for about 10 seconds, then let go. Do this three times.
+3. Each dictation logs a line like `Dictation 3 (10.12 s of audio): stop 4 ms, transcribe 812 ms, paste 9 ms, total 825 ms`. The target is a total of about 1000 ms or less.
+4. Record the test Mac: chip and memory (Apple menu > About This Mac), the macOS version, and the model in use (the log line "Using downloaded model …" at launch, or "Downloading model …" on first run).
+
+If the total is well over 1 second, the transcribe step is almost always the cause. A smaller model can be tried with `defaults write com.facekunal.sunbaba transcription.modelVariant openai_whisper-small`, then relaunch (it downloads once).
+
+## 6. Works with Wi-Fi off
+
+1. Quit Sunbaba from its menu.
+2. Turn Wi-Fi off (and unplug Ethernet if any).
+3. `open build/Sunbaba.app`. The menu should go from "Loading speech model…" to ready, with no download and no error.
+4. Dictate a sentence into any text field: it should appear.
+5. Turn Wi-Fi back on.
+
+## 7. No audio is written to disk
+
+1. Mark the time: `touch /tmp/sunbaba-marker`.
+2. Dictate two or three times.
+3. Look for any audio file created since the marker:
+
+   ```sh
+   find ~/Library "$TMPDIR" /tmp -newer /tmp/sunbaba-marker -type f \
+     \( -iname '*.wav' -o -iname '*.caf' -o -iname '*.m4a' -o -iname '*.aif*' -o -iname '*.mp3' -o -iname '*.pcm' \) 2>/dev/null
+   ```
+
+   It should print nothing.
+4. For a stricter check, watch every file Sunbaba writes while you dictate: `sudo fs_usage -w -f filesys Sunbaba`. Only clipboard and preference activity should appear, no audio files.
+5. Check the log holds no transcript text: dictate a distinctive word (for example "pineapple"), then run `log show --last 5m --predicate 'subsystem == "com.facekunal.sunbaba"' | grep -i pineapple`. It should print nothing.
+
+## Results
+
+Paste this into issue #11 with your results:
+
+```
+Test Mac: <chip>, <memory>, macOS <version>
+Model: <variant>, first download took <n> s
+
+- [ ] Builds (fixes needed: <none or list>)
+- [ ] Works in a browser: <app>
+- [ ] Works in a code editor: <app>
+- [ ] Works in a chat app: <app>
+- [ ] Clipboard put back after paste
+- [ ] 10-second clip totals: <ms>, <ms>, <ms> (target about 1000 ms)
+- [ ] Works with Wi-Fi off
+- [ ] No audio files written, no transcript text in logs
+```
