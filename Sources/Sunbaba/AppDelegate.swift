@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
     private let hotKey = HoldToTalkHotKey()
     private let audioCapture = AudioCapture()
+    private let transcriber = Transcriber()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menuBar = MenuBarController()
@@ -12,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotKey.onPress = { [weak self] in self?.startDictation() }
         hotKey.onRelease = { [weak self] in self?.stopDictation() }
+
+        loadSpeechModel()
 
         let shortcut = HoldToTalkHotKey.Shortcut.controlOptionSpace
         do {
@@ -54,7 +57,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let audio = audioCapture.stop() else { return }
         // Only the length is logged, never the audio itself.
         Log.audio.info("Microphone released after \(audio.duration, format: .fixed(precision: 2), privacy: .public) s (\(audio.samples.count, privacy: .public) samples)")
-        // Transcription will take `audio` from here. Until then it is dropped,
-        // and it was never written to disk.
+        transcribe(audio)
+    }
+
+    /// Loads the model at launch so the first dictation doesn't wait for it.
+    private func loadSpeechModel() {
+        menuBar?.setStatus("Loading speech model…")
+        Task { @MainActor in
+            do {
+                try await self.transcriber.prepare()
+                self.menuBar?.setStatus(nil)
+            } catch {
+                Log.transcription.error("Couldn't load the speech model: \(String(describing: error), privacy: .public)")
+                self.menuBar?.setStatus("Speech model unavailable")
+            }
+        }
+    }
+
+    private func transcribe(_ audio: CapturedAudio) {
+        Task { @MainActor in
+            let started = Date()
+            do {
+                let text = try await self.transcriber.transcribe(audio)
+                let elapsed = Date().timeIntervalSince(started)
+                // Only lengths and timings are logged, never the text.
+                Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(text.count, privacy: .public) characters in \(elapsed, format: .fixed(precision: 2), privacy: .public) s")
+                if !text.isEmpty {
+                    // Pasting at the cursor takes `text` from here once that lands.
+                    self.menuBar?.setLastTranscript(text)
+                }
+            } catch {
+                Log.transcription.error("Transcription failed: \(String(describing: error), privacy: .public)")
+            }
+            // `audio` goes out of scope here; it was never written to disk.
+        }
     }
 }
