@@ -8,6 +8,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let transcriber = Transcriber()
     private let textInserter = TextInserter()
 
+    /// Dictations recorded but not yet pasted. More than one can be in
+    /// flight if the key is pressed again while the last is transcribing.
+    private var pendingTranscriptions = 0
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menuBar = MenuBarController()
         self.menuBar = menuBar
@@ -44,18 +48,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.audioCapture.isCapturing {
                     Log.audio.info("Microphone capture started")
                 }
+                self.updateIndicator()
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
                 // Guiding the user to System Settings comes with the permission setup issue.
                 Log.audio.error("Microphone access is denied")
             } catch {
                 Log.audio.error("Couldn't start microphone capture: \(String(describing: error), privacy: .public)")
             }
+            self.updateIndicator()
         }
     }
 
     private func stopDictation() {
         Log.hotKey.info("Hold-to-talk released")
-        guard let audio = audioCapture.stop() else { return }
+        guard let audio = audioCapture.stop() else {
+            updateIndicator()
+            return
+        }
         // Only the length is logged, never the audio itself.
         Log.audio.info("Microphone released after \(audio.duration, format: .fixed(precision: 2), privacy: .public) s (\(audio.samples.count, privacy: .public) samples)")
         transcribe(audio)
@@ -76,7 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func transcribe(_ audio: CapturedAudio) {
+        pendingTranscriptions += 1
+        updateIndicator()
         Task { @MainActor in
+            defer {
+                self.pendingTranscriptions -= 1
+                self.updateIndicator()
+            }
             let started = Date()
             do {
                 let text = try await self.transcriber.transcribe(audio)
@@ -102,5 +117,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Log.transcription.error("Accessibility isn't allowed; copied the text instead of pasting")
             menuBar?.setStatus("Copied. Allow Accessibility to paste automatically")
         }
+    }
+
+    /// Listening while the microphone is open, processing while any
+    /// dictation is still being transcribed or pasted, otherwise idle.
+    /// Called after every change, including errors, so it always clears.
+    private func updateIndicator() {
+        let indicator: MenuBarController.Indicator
+        if audioCapture.isCapturing {
+            indicator = .listening
+        } else if pendingTranscriptions > 0 {
+            indicator = .processing
+        } else {
+            indicator = .idle
+        }
+        menuBar?.setIndicator(indicator)
     }
 }

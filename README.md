@@ -14,7 +14,7 @@ open build/Sunbaba.app
 
 A waveform icon appears in the menu bar. Its menu has a Quit item. The app has no Dock icon or window.
 
-Hold **Control-Option-Space** (⌃⌥Space) to talk, in any app. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
+Hold **Control-Option-Space** (⌃⌥Space) to talk, in any app. The menu bar icon turns into a red microphone while it's listening and a circled ellipsis while it's transcribing, then goes back to the waveform. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
 
 Pasting needs the **Accessibility** permission (System Settings > Privacy & Security > Accessibility), because it sends Command-V to the active app. macOS asks the first time; until it's allowed, the text is left on the clipboard for you to paste. The shortcut itself needs no Accessibility or Input Monitoring permission. To watch the log:
 
