@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotKey = HoldToTalkHotKey()
     private let audioCapture = AudioCapture()
     private let transcriber = Transcriber()
+    private let textInserter = TextInserter()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menuBar = MenuBarController()
@@ -83,13 +84,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Only lengths and timings are logged, never the text.
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(text.count, privacy: .public) characters in \(elapsed, format: .fixed(precision: 2), privacy: .public) s")
                 if !text.isEmpty {
-                    // Pasting at the cursor takes `text` from here once that lands.
-                    self.menuBar?.setLastTranscript(text)
+                    await self.insert(text)
                 }
             } catch {
                 Log.transcription.error("Transcription failed: \(String(describing: error), privacy: .public)")
             }
             // `audio` goes out of scope here; it was never written to disk.
+        }
+    }
+
+    private func insert(_ text: String) async {
+        switch await textInserter.insert(text) {
+        case .pasted:
+            Log.transcription.info("Pasted \(text.count, privacy: .public) characters at the cursor")
+            menuBar?.setStatus(nil)
+        case .copiedOnly:
+            Log.transcription.error("Accessibility isn't allowed; copied the text instead of pasting")
+            menuBar?.setStatus("Copied. Allow Accessibility to paste automatically")
         }
     }
 }
