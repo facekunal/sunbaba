@@ -35,7 +35,9 @@ log stream --predicate 'subsystem == "com.facekunal.sunbaba"'
 
 ### Speech model
 
-On first launch Sunbaba downloads the speech model WhisperKit recommends for your Mac's chip (several hundred MB to over 1 GB) into `~/Library/Application Support/Sunbaba/Models`, and loads it into memory, where it stays between dictations. The menu shows "Loading speech model…" until it's ready. Later launches load it from disk with no network.
+On first launch Sunbaba downloads the speech model WhisperKit recommends for your Mac's chip (several hundred MB to over 1 GB) into `~/Library/Application Support/Sunbaba/Models`, and loads it into memory, where it stays between dictations. While it downloads, the menu bar icon is a down arrow and the menu shows "Downloading speech model…" with a percentage, then "Loading speech model…" until it's ready. A dictation made during the download is dropped, with a note in the menu.
+
+If the download fails or is interrupted, the menu says so and offers **Try Again**, which picks up from the files already fetched. Quitting mid-download is fine too: the next launch carries on. Later launches load the model from disk, so they work with Wi-Fi off.
 
 To try a different Whisper model, set it and relaunch (the new model downloads on first use):
 
