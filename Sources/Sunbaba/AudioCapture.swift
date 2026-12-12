@@ -37,8 +37,14 @@ final class AudioCapture {
     /// Bumped by every start and stop, so a start that is still waiting on
     /// the permission prompt can tell that the key was already released.
     private var generation = 0
+    /// The live voice level, written from the audio thread.
+    private let meter = LevelMeter()
 
     var isCapturing: Bool { engine != nil }
+
+    /// How loud the microphone is right now, from 0 to 1, for the
+    /// on-screen pill. Only kept for drawing; never logged or stored.
+    var voiceLevel: Double { isCapturing ? meter.level : 0 }
 
     func start() async throws {
         generation += 1
@@ -76,7 +82,7 @@ final class AudioCapture {
             onBus: 0,
             bufferSize: 4096,
             format: inputFormat,
-            block: Self.makeTapBlock(converter: converter, targetFormat: targetFormat, buffer: buffer)
+            block: Self.makeTapBlock(converter: converter, targetFormat: targetFormat, buffer: buffer, meter: meter)
         )
 
         engine.prepare()
@@ -87,6 +93,7 @@ final class AudioCapture {
             throw CaptureError.engineFailed(error)
         }
 
+        meter.level = 0
         self.engine = engine
         self.buffer = buffer
     }
@@ -100,6 +107,7 @@ final class AudioCapture {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         self.engine = nil
+        meter.level = 0
 
         let samples = buffer?.takeAll() ?? []
         buffer = nil
@@ -121,7 +129,8 @@ final class AudioCapture {
     private nonisolated static func makeTapBlock(
         converter: AVAudioConverter,
         targetFormat: AVAudioFormat,
-        buffer: SampleBuffer
+        buffer: SampleBuffer,
+        meter: LevelMeter
     ) -> AVAudioNodeTapBlock {
         return { inputBuffer, _ in
             let ratio = targetFormat.sampleRate / inputBuffer.format.sampleRate
@@ -144,7 +153,9 @@ final class AudioCapture {
             }
 
             guard status != .error, let channel = output.floatChannelData?[0] else { return }
-            buffer.append(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+            let samples = UnsafeBufferPointer(start: channel, count: Int(output.frameLength))
+            buffer.append(samples)
+            meter.level = VoiceLevel.normalized(rms: VoiceLevel.rms(samples))
         }
     }
 }
@@ -175,6 +186,26 @@ private final class SampleBuffer: @unchecked Sendable {
         let result = samples
         samples = []
         return result
+    }
+}
+
+/// The latest voice level, written from the audio thread and read on the
+/// main thread. Holds one number, never audio.
+private final class LevelMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0.0
+
+    var level: Double {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            value = newValue
+        }
     }
 }
 

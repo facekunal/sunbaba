@@ -55,7 +55,13 @@ In each app, click into a text field, copy something to the clipboard first (any
 - [ ] **Chat app** (Slack, Messages or similar): the sentence appears in the message box and is not sent.
 - [ ] After each one, ⌘V pastes the word you copied before, so the clipboard was put back.
 - [ ] `fn`+Delete and `fn`+an arrow key paste nothing.
-- [ ] While holding the shortcut the icon is a red microphone, then a circled ellipsis, then the waveform again.
+- [ ] While holding the shortcut the pill at the bottom of the screen shows a red dot with bars that move with your voice, then "Transcribing", then "Pasted" for under a second. The menu bar icon stays a waveform.
+- [ ] Clicking where the pill is, while it shows, clicks the window behind it, and the text still pastes into the app that had focus.
+- [ ] With an app in full screen (green button), the pill appears over it.
+- [ ] Quickly pressing `fn`-Delete doesn't flash the pill.
+- [ ] With Accessibility turned off, the pill says "Copied. Press ⌘V".
+- [ ] With System Settings > Accessibility > Display > Reduce motion on, the pill shows a still red dot without bars.
+- [ ] The log line "Microphone started … ms after the shortcut was pressed" is about the same as before this change.
 
 ## 5. Latency on a 10-second clip
 
@@ -105,6 +111,7 @@ Model: <variant>, first download took <n> s
 - [ ] `fn` works with Input Monitoring off
 - [ ] ⌃⌥Space works without Accessibility; `fn` works after allowing it, with no relaunch
 - [ ] `fn`+Delete and `fn`+arrow paste nothing
+- [ ] Pill shows listening with moving bars, transcribing and pasted; clicks pass through; shows over full screen; still dot with Reduce Motion
 - [ ] 10-second clip totals: <ms>, <ms>, <ms> (target about 1000 ms)
 - [ ] Works with Wi-Fi off
 - [ ] No audio files written, no transcript text in logs

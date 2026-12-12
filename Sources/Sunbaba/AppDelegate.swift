@@ -7,10 +7,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let audioCapture = AudioCapture()
     private let transcriber = Transcriber()
     private let textInserter = TextInserter()
+    private let pill = PillController()
 
-    /// Dictations recorded but not yet pasted. More than one can be in
-    /// flight if the key is pressed again while the last is transcribing.
-    private var pendingTranscriptions = 0
+    /// Numbers of the dictations recorded but not yet pasted. More than one
+    /// can be in flight if the key is pressed again while the last is
+    /// transcribing.
+    private var dictationsInFlight: Set<Int> = []
     /// True from the start of loading the speech model until it's ready
     /// or has failed.
     private var isLoadingModel = false
@@ -35,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.onRelease = { [weak self] in self?.stopDictation() }
         shortcuts.onDiscard = { [weak self] in self?.discardDictation() }
         shortcuts.onHint = { [weak menuBar] hint in menuBar?.setHotKeyHint(hint) }
+        pill.level = { [weak self] in self?.audioCapture.voiceLevel ?? 0 }
         // Also starts listening for the shortcut.
         refreshPermissions()
 
@@ -51,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pressed = ContinuousClock.now
         Task { @MainActor in
             do {
+                // The microphone starts first; the pill is drawn after.
                 try await self.audioCapture.start()
                 if self.audioCapture.isCapturing {
                     let elapsed = DictationTimings.milliseconds(ContinuousClock.now - pressed)
@@ -59,8 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.updateIndicator()
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
                 Log.audio.error("Microphone access is denied")
+                self.pill.show(.problem(.microphoneOff))
             } catch {
                 Log.audio.error("Couldn't start microphone capture: \(String(describing: error), privacy: .public)")
+                self.pill.show(.problem(.microphoneFailed))
             }
             self.updateIndicator()
         }
@@ -150,13 +156,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func transcribe(_ audio: CapturedAudio, timings: DictationTimings) {
-        pendingTranscriptions += 1
+        let number = timings.number
+        dictationsInFlight.insert(number)
         updateIndicator()
         Task { @MainActor in
             var timings = timings
             defer {
-                self.pendingTranscriptions -= 1
-                self.updateIndicator()
+                self.finishDictation(number)
                 // Only times are logged, never the audio or the text.
                 Log.latency.info("Dictation \(timings.number, privacy: .public) (\(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio): \(timings.summary, privacy: .public)")
             }
@@ -166,24 +172,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Only lengths are logged, never the text.
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(text.count, privacy: .public) characters")
                 if !text.isEmpty {
-                    timings.placed = await self.insert(text)
+                    timings.placed = await self.insert(text, dictation: number)
                 }
             } catch Transcriber.TranscriberError.notReady {
                 Log.transcription.error("Dictation dropped: the speech model isn't ready")
                 self.menuBar?.setStatus(self.isDownloadingModel
                     ? "Speech model is still downloading. Try again when it's done"
                     : "Speech model isn't ready. Choose Try Again in the menu")
+                self.pill.show(.problem(self.isDownloadingModel ? .modelDownloading : .modelNotReady))
             } catch {
                 Log.transcription.error("Transcription failed: \(String(describing: error), privacy: .public)")
+                self.pill.show(.problem(.transcriptionFailed))
             }
             // `audio` goes out of scope here; it was never written to disk.
         }
     }
 
+    /// Removes a dictation from the ones in flight. Called as soon as its
+    /// text is placed, and again when it ends for any reason; the second
+    /// call does nothing.
+    private func finishDictation(_ number: Int) {
+        guard dictationsInFlight.remove(number) != nil else { return }
+        updateIndicator()
+    }
+
     /// Pastes or copies the text, and returns when it reached the cursor
     /// or the clipboard, for the latency log.
-    private func insert(_ text: String) async -> ContinuousClock.Instant {
-        switch await textInserter.insert(text) {
+    private func insert(_ text: String, dictation number: Int) async -> ContinuousClock.Instant {
+        let outcome = await textInserter.insert(text) { [weak self] in
+            // Command-V just went out: say so now, not after the clipboard
+            // restore wait.
+            self?.pill.show(.done)
+            self?.finishDictation(number)
+        }
+        switch outcome {
         case .pasted(let sentAt):
             Log.transcription.info("Pasted \(text.count, privacy: .public) characters at the cursor")
             menuBar?.setStatus(nil)
@@ -192,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let copiedAt = ContinuousClock.now
             Log.transcription.error("Accessibility isn't allowed; copied the text instead of pasting")
             menuBar?.setStatus("Copied. Allow Accessibility to paste automatically")
+            pill.show(.problem(.copiedOnly))
             refreshPermissions()
             return copiedAt
         }
@@ -211,20 +234,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Listening while the microphone is open, processing while any
-    /// dictation is still being transcribed or pasted, otherwise idle.
-    /// Called after every change, including errors, so it always clears.
+    /// The pill shows listening and transcribing; the menu bar icon only
+    /// changes for a download. Called after every change, including
+    /// errors, so both always clear.
     private func updateIndicator() {
-        let indicator: MenuBarController.Indicator
-        if audioCapture.isCapturing {
-            indicator = .listening
-        } else if pendingTranscriptions > 0 {
-            indicator = .processing
-        } else if isDownloadingModel {
-            indicator = .downloading
-        } else {
-            indicator = .idle
-        }
-        menuBar?.setIndicator(indicator)
+        pill.update(
+            isListening: audioCapture.isCapturing,
+            pendingTranscriptions: dictationsInFlight.count
+        )
+        menuBar?.setIndicator(isDownloadingModel ? .downloading : .idle)
     }
 }

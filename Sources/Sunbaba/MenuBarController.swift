@@ -6,19 +6,17 @@ import AppKit
 /// model download) hook in here: they add menu items or change the icon.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
-    /// What the menu bar icon shows.
+    /// What the menu bar icon shows. Listening and transcribing don't
+    /// change it: macOS shows its own microphone dot, and the on-screen
+    /// pill shows progress.
     enum Indicator: Equatable {
         case idle
-        case listening
-        case processing
         /// First run, while the speech model downloads.
         case downloading
 
         fileprivate var symbolName: String {
             switch self {
             case .idle: return "waveform"
-            case .listening: return "mic.fill"
-            case .processing: return "ellipsis.circle"
             case .downloading: return "arrow.down.circle"
             }
         }
@@ -26,17 +24,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         fileprivate var label: String {
             switch self {
             case .idle: return "Sunbaba"
-            case .listening: return "Sunbaba: listening"
-            case .processing: return "Sunbaba: transcribing"
             case .downloading: return "Sunbaba: downloading the speech model"
             }
-        }
-
-        /// Listening is tinted red so it reads at a glance, like the
-        /// system's own recording indicators. The others follow the menu
-        /// bar's light or dark appearance.
-        fileprivate var tint: NSColor? {
-            self == .listening ? .systemRed : nil
         }
     }
 
@@ -122,14 +111,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         onTryAgain?()
     }
 
-    /// Switches the menu bar icon between idle, listening, processing and
-    /// downloading.
+    /// Switches the menu bar icon between idle and downloading. It follows
+    /// the menu bar's light or dark appearance.
     func setIndicator(_ indicator: Indicator) {
         guard let button = statusItem.button else { return }
         let image = NSImage(systemSymbolName: indicator.symbolName, accessibilityDescription: indicator.label)
         image?.isTemplate = true
         button.image = image
-        button.contentTintColor = indicator.tint
         button.toolTip = indicator.label
         button.setAccessibilityLabel(indicator.label)
     }

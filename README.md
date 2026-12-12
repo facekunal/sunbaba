@@ -14,7 +14,18 @@ open build/Sunbaba.app
 
 A waveform icon appears in the menu bar. Its menu has a Quit item. The app has no Dock icon or window.
 
-Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, hold **Control-Option-Space** (⌃⌥Space) instead. The menu bar icon turns into a red microphone while it's listening and a circled ellipsis while it's transcribing, then goes back to the waveform. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
+Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, hold **Control-Option-Space** (⌃⌥Space) instead. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
+
+### The on-screen pill
+
+A small pill at the bottom centre of the screen the mouse is on shows how a dictation is going:
+
+- **Listening:** a red dot and bars that follow your voice level. With Reduce Motion on, just the dot.
+- **Transcribing:** while the text is being worked out.
+- **Pasted:** for under a second once the text is sent to the cursor.
+- **A problem:** for example "Copied. Press ⌘V" when Accessibility is off, or "Microphone is off".
+
+It appears over full-screen apps and on every Space, never takes focus and lets clicks through, so the text still goes where your cursor was. It waits a moment before appearing, so `fn`-Delete and `fn`-arrow don't flash it. The menu bar icon stays a waveform while you dictate; macOS shows its own microphone dot. The voice level is only used to draw the bars and is never logged or stored.
 
 ### Permissions
 

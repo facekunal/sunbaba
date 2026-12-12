@@ -29,7 +29,10 @@ final class TextInserter {
 
     private var hasAskedForAccessibility = false
 
-    func insert(_ text: String) async -> Outcome {
+    /// Pastes `text` at the cursor. `onSent` is called as soon as
+    /// Command-V goes out, before the wait to restore the clipboard, so the
+    /// pill can say "Pasted" without that delay.
+    func insert(_ text: String, onSent: (() -> Void)? = nil) async -> Outcome {
         let pasteboard = NSPasteboard.general
 
         guard AXIsProcessTrusted() else {
@@ -48,6 +51,7 @@ final class TextInserter {
 
         Self.sendCommandV()
         let sentAt = ContinuousClock.now
+        onSent?()
 
         try? await Task.sleep(for: Self.restoreDelay)
 
