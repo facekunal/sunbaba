@@ -3,38 +3,45 @@ import WhisperKit
 
 /// On-device speech-to-text with WhisperKit.
 ///
-/// The model is loaded once, at launch, and kept in memory, so each
-/// dictation only pays for inference. After the first download the model
-/// and tokenizer live in Application Support and load with no network.
+/// The model is loaded at launch and kept in memory, so each dictation
+/// only pays for inference. After a model is downloaded it lives in
+/// Application Support and loads with no network.
+///
+/// Switching speed loads another model while the current one keeps
+/// transcribing; it's swapped in only once it's ready (both are briefly
+/// in memory), and kept out if it fails.
 actor Transcriber {
     enum TranscriberError: Error {
         /// The model hasn't finished downloading, or its download failed.
         case notReady
-        /// The first-run download failed, for example with no network.
+        /// The download failed, for example with no network.
         case downloadFailed(Error)
     }
 
     /// What `prepare` is doing, for showing progress.
     enum LoadPhase: Sendable {
-        /// First run only. `fraction` goes from 0 to 1.
+        /// Only when the model isn't on disk yet. `fraction` goes from 0 to 1.
         case downloading(fraction: Double)
         /// Loading the downloaded model into memory.
         case loading
     }
 
     private enum DefaultsKey {
-        /// Optional override of the model variant, for comparing models.
+        /// Optional override of the Auto model, for comparing models.
         static let variantOverride = "transcription.modelVariant"
-        static let downloadedVariant = "transcription.downloadedVariant"
-        static let downloadedFolder = "transcription.downloadedFolder"
     }
 
     /// Clips shorter than this are treated as accidental taps.
     static let minimumDuration: TimeInterval = 0.3
 
     private var whisperKit: WhisperKit?
-    private var loadTask: Task<WhisperKit, Error>?
-    private var isDownloading = false
+    /// The variant `whisperKit` was loaded from.
+    private(set) var loadedVariant: String?
+    /// A model being downloaded or loaded, to swap in once it's ready.
+    private var loading: (variant: String, task: Task<WhisperKit, Error>)?
+    /// Set while `loading` is still downloading.
+    private var downloadingVariant: String?
+    private let folders = ModelFolderStore()
 
     /// Where models and tokenizers are kept.
     static var modelsDirectory: URL {
@@ -43,34 +50,78 @@ actor Transcriber {
             .appendingPathComponent("Sunbaba/Models", isDirectory: true)
     }
 
-    /// The model this Mac will use: an override from defaults if set,
-    /// otherwise WhisperKit's recommendation for this chip.
-    static var modelVariant: String {
+    /// The Auto model: an override from defaults if set, otherwise
+    /// WhisperKit's recommendation for this chip.
+    static var recommendedVariant: String {
         UserDefaults.standard.string(forKey: DefaultsKey.variantOverride)
             ?? WhisperKit.recommendedModels().default
     }
 
+    /// The model behind each speed on this Mac.
+    static var speedVariants: [Speed: String] {
+        ModelCatalog.variants(
+            recommended: recommendedVariant,
+            supported: WhisperKit.recommendedModels().supported
+        )
+    }
+
+    /// Whether `variant` is on disk, so switching to it needs no download.
+    static func isDownloaded(_ variant: String) -> Bool {
+        ModelFolderStore().folder(for: variant) != nil
+    }
+
     var isReady: Bool { whisperKit != nil }
 
-    /// Downloads the model if needed and loads it, reporting progress to
-    /// `onPhase`. Safe to call again after a failure to retry: an
-    /// interrupted download picks up from the files already fetched.
-    /// While a load is running, later calls wait for it.
-    func prepare(onPhase: (@Sendable (LoadPhase) -> Void)? = nil) async throws {
-        _ = try await loadedWhisperKit(onPhase: onPhase)
+    /// Downloads `variant` if needed and loads it, reporting progress to
+    /// `onPhase`, then makes it the model used for transcribing. Until
+    /// then the current model, if any, keeps working. Safe to call again
+    /// after a failure to retry: an interrupted download picks up from the
+    /// files already fetched. While the same variant is loading, later
+    /// calls wait for it.
+    func prepare(variant: String, onPhase: (@Sendable (LoadPhase) -> Void)? = nil) async throws {
+        if variant == loadedVariant, whisperKit != nil { return }
+        if let loading, loading.variant == variant {
+            _ = try await loading.task.value
+            return
+        }
+
+        let task = Task { try await self.load(variant: variant, onPhase: onPhase) }
+        loading = (variant, task)
+        do {
+            let loaded = try await task.value
+            // A newer request may have replaced this one meanwhile.
+            if loading?.variant == variant {
+                whisperKit = loaded
+                loadedVariant = variant
+                loading = nil
+                Log.transcription.info("Now using model \(variant, privacy: .public)")
+            }
+        } catch {
+            // Keep the current model, and let a later call retry, for
+            // example once the network is back.
+            if loading?.variant == variant {
+                loading = nil
+            }
+            throw error
+        }
     }
 
     /// Transcribes in-memory audio. Returns an empty string for silence or
     /// clips too short to be speech.
     func transcribe(_ audio: CapturedAudio) async throws -> String {
         guard audio.duration >= Self.minimumDuration else { return "" }
-        // Wait for a model that's loading from disk, which takes seconds,
-        // but not for a download, which can take minutes, and don't start
-        // one here: retrying a failed download is the user's choice.
-        if whisperKit == nil, isDownloading || loadTask == nil {
+        let whisperKit: WhisperKit
+        if let current = self.whisperKit {
+            whisperKit = current
+        } else if let loading, downloadingVariant != loading.variant {
+            // Wait for a model that's loading from disk, which takes
+            // seconds, but not for a download, which can take minutes.
+            whisperKit = try await loading.task.value
+        } else {
+            // Nothing loaded or loading: retrying a failed download is the
+            // user's choice, so don't start one here.
             throw TranscriberError.notReady
         }
-        let whisperKit = try await loadedWhisperKit(onPhase: nil)
 
         let options = DecodingOptions(
             verbose: false,
@@ -84,41 +135,19 @@ actor Transcriber {
         return Self.clean(results.map(\.text).joined(separator: " "))
     }
 
-    private func loadedWhisperKit(onPhase: (@Sendable (LoadPhase) -> Void)?) async throws -> WhisperKit {
-        if let whisperKit { return whisperKit }
-        if let loadTask { return try await loadTask.value }
-
-        let task = Task { try await self.load(onPhase: onPhase) }
-        loadTask = task
-        do {
-            let loaded = try await task.value
-            whisperKit = loaded
-            loadTask = nil
-            return loaded
-        } catch {
-            // Let a later call retry, for example once the network is back.
-            loadTask = nil
-            throw error
-        }
-    }
-
-    private func load(onPhase: (@Sendable (LoadPhase) -> Void)?) async throws -> WhisperKit {
-        let defaults = UserDefaults.standard
+    private func load(variant: String, onPhase: (@Sendable (LoadPhase) -> Void)?) async throws -> WhisperKit {
         let fileManager = FileManager.default
         let base = Self.modelsDirectory
         try fileManager.createDirectory(at: base, withIntermediateDirectories: true)
 
-        let variant = Self.modelVariant
         let folder: URL
-        if defaults.string(forKey: DefaultsKey.downloadedVariant) == variant,
-           let savedPath = defaults.string(forKey: DefaultsKey.downloadedFolder),
-           fileManager.fileExists(atPath: savedPath) {
+        if let savedPath = folders.folder(for: variant) {
             folder = URL(fileURLWithPath: savedPath, isDirectory: true)
             Log.transcription.info("Using downloaded model \(variant, privacy: .public)")
         } else {
             Log.transcription.info("Downloading model \(variant, privacy: .public)")
-            isDownloading = true
-            defer { isDownloading = false }
+            downloadingVariant = variant
+            defer { if downloadingVariant == variant { downloadingVariant = nil } }
             onPhase?(.downloading(fraction: 0))
             let started = Date()
             do {
@@ -129,9 +158,8 @@ actor Transcriber {
                 throw TranscriberError.downloadFailed(error)
             }
             // Saved only once the download has finished, so an interrupted
-            // one is downloaded again (resuming) at the next launch.
-            defaults.set(variant, forKey: DefaultsKey.downloadedVariant)
-            defaults.set(folder.path, forKey: DefaultsKey.downloadedFolder)
+            // one is downloaded again (resuming) next time.
+            folders.remember(folder.path, for: variant)
             Log.transcription.info("Model downloaded in \(Date().timeIntervalSince(started), format: .fixed(precision: 1), privacy: .public) s")
         }
 

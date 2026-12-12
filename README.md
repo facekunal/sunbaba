@@ -12,7 +12,20 @@ scripts/build-app.sh          # builds build/Sunbaba.app
 open build/Sunbaba.app
 ```
 
-A waveform icon appears in the menu bar. Its menu has a Quit item. The app has no Dock icon or window.
+A waveform icon appears in the menu bar. Its menu shows the shortcut, **Open Sunbaba…** (⌘,) and Quit. The app has no Dock icon.
+
+### The window
+
+**Open Sunbaba…** brings up a one-page window:
+
+- **Top line:** whether Sunbaba is ready to dictate, and the shortcut to hold.
+- **Shortcut (hold to talk):** click it and press the new shortcut. It can be `fn`, a right-hand modifier on its own (Right ⌘, ⌥, ⌃ or ⇧), or a key with ⌘ or ⌃. A plain key is refused, and a shortcut another app already has leaves the old one working. Esc cancels, and Reset goes back to `fn`. macOS doesn't report every clash with its own shortcuts. A new shortcut works at once and is kept after a relaunch.
+- **Speed:** Faster, Auto or More accurate. This switches the speech model. Auto is the model WhisperKit recommends for this Mac; Faster and More accurate are picked from the multilingual models WhisperKit lists as supported on it. A model that isn't downloaded yet shows its size first and asks. Dictation keeps working with the current model while the new one downloads and loads; if that fails, the current model stays and **Try Again** retries. Each downloaded model is remembered, so switching back works with Wi-Fi off.
+- **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
+- **Open at login.**
+- **Permissions:** Microphone and Accessibility, with an **Allow…** button for whichever is missing. They update when you come back from System Settings.
+
+A small red dot on the menu bar icon means a model is downloading or something needs attention (a missing permission, a failed download, or a shortcut that couldn't be set up). "Open Sunbaba…" then shows a warning or a download arrow.
 
 Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, hold **Control-Option-Space** (⌃⌥Space) instead. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
 
@@ -34,20 +47,15 @@ Sunbaba needs two permissions, both under System Settings > Privacy & Security:
 - **Microphone:** to hear you while you hold the shortcut. macOS asks the first time you dictate.
 - **Accessibility:** to notice `fn` while you're in another app, and to paste at your cursor by sending Command-V. Until it's allowed, ⌃⌥Space is the shortcut and the text is left on the clipboard for you to paste.
 
-While either is missing, the menu lists it as an "Allow …" item. Choosing it asks macOS for the permission, or opens the right System Settings pane if it was turned down before. The item goes away once the permission is on. If you hold the shortcut while microphone access is off, a dialog explains why nothing is recording and offers to open System Settings.
+While either is missing, the menu bar icon has a red dot and the window lists it with an **Allow…** button. That asks macOS for the permission, or opens the right System Settings pane if it was turned down before. The row says Allowed once the permission is on. If you hold the shortcut while microphone access is off, a dialog explains why nothing is recording and offers to open System Settings.
 
 ### The shortcut
 
-macOS may also act on `fn`, for example by opening the emoji picker, and Sunbaba can't block that. Set System Settings > Keyboard > "Press 🌐 key to" to **Do Nothing**.
+macOS may also act on `fn`, for example by opening the emoji picker, and Sunbaba can't block that. Set System Settings > Keyboard > "Press 🌐 key to" to **Do Nothing**. The window's **Keyboard Settings…** button opens that pane.
 
 Pressing another key while holding `fn` (`fn`-Delete, `fn`-arrow) throws the recording away. Sunbaba only notices that a key was pressed; it doesn't read or log which one.
 
-Some external keyboards never send `fn`. Until there's a settings window, you can use a right-hand modifier instead (54 is Right ⌘, 61 Right ⌥, 62 Right ⌃, 60 Right ⇧), then relaunch:
-
-```sh
-defaults write com.facekunal.sunbaba shortcut.holdToTalk -dict keyCode -int 54 modifiers -int 0
-defaults delete com.facekunal.sunbaba shortcut.holdToTalk   # back to fn
-```
+Some external keyboards never send `fn`. Choose another shortcut in the window then.
 
 To watch the log:
 
@@ -75,11 +83,11 @@ Logs record lengths and timings only, never audio or transcript text.
 
 ### Speech model
 
-On first launch Sunbaba downloads the speech model WhisperKit recommends for your Mac's chip (several hundred MB to over 1 GB) into `~/Library/Application Support/Sunbaba/Models`, and loads it into memory, where it stays between dictations. While it downloads, the menu bar icon is a down arrow and the menu shows "Downloading speech model…" with a percentage, then "Loading speech model…" until it's ready. A dictation made during the download is dropped, with a note in the menu.
+On first launch Sunbaba downloads the speech model WhisperKit recommends for your Mac's chip (several hundred MB to over 1 GB) into `~/Library/Application Support/Sunbaba/Models`, and loads it into memory, where it stays between dictations. While it downloads, the menu bar icon has a red dot and the window shows "Downloading speech model…" with a percentage, then "Loading speech model…" until it's ready. A dictation made during the download is dropped, and the pill says why.
 
-If the download fails or is interrupted, the menu says so and offers **Try Again**, which picks up from the files already fetched. Quitting mid-download is fine too: the next launch carries on. Later launches load the model from disk, so they work with Wi-Fi off.
+If the download fails or is interrupted, the window says why and offers **Try Again**, which picks up from the files already fetched. Quitting mid-download is fine too: the next launch carries on. Later launches load the model from disk, so they work with Wi-Fi off.
 
-To try a different Whisper model, set it and relaunch (the new model downloads on first use):
+To try a Whisper model the Speed control doesn't offer, set it as the Auto model and relaunch (it downloads on first use):
 
 ```sh
 defaults write com.facekunal.sunbaba transcription.modelVariant openai_whisper-small

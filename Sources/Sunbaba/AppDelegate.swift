@@ -8,46 +8,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let transcriber = Transcriber()
     private let textInserter = TextInserter()
     private let pill = PillController()
+    private let preferences = Preferences()
+    private let settings = SettingsModel()
+    private lazy var settingsWindow = SettingsWindowController(model: settings)
+    private let recorder = ShortcutRecorderController()
 
     /// Numbers of the dictations recorded but not yet pasted. More than one
     /// can be in flight if the key is pressed again while the last is
     /// transcribing.
     private var dictationsInFlight: Set<Int> = []
-    /// True from the start of loading the speech model until it's ready
-    /// or has failed.
+    /// True from the start of loading a speech model until it's ready or
+    /// has failed.
     private var isLoadingModel = false
-    /// True while the speech model downloads on first run.
+    /// True while a speech model downloads.
     private var isDownloadingModel = false
-    /// The download percent last shown, to update the menu only when it changes.
+    /// The download percent last shown, to update only when it changes.
     private var shownDownloadPercent: Int?
+    /// True once any speech model is loaded; stays true through a speed
+    /// change, because the old model keeps working.
+    private var hasModel = false
+    /// Why the last download or load failed, until it's retried.
+    private var modelFailure: String?
+    /// The speed a failed change was to, so Try Again retries it.
+    private var failedSpeed: Speed?
+    /// The speed in use before a change, to go back to if it fails.
+    private var speedBeforeChange: Speed?
+    private var missingPermissions: [Permission] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = MainMenu.make()
+
         let menuBar = MenuBarController()
         self.menuBar = menuBar
-
         menuBar.onMenuWillOpen = { [weak self] in self?.refreshPermissions() }
-        menuBar.onPermissionChosen = { [weak self] permission in
-            Task { @MainActor in
-                await PermissionRequester.request(permission)
-                self?.refreshPermissions()
-            }
-        }
-        menuBar.onTryAgain = { [weak self] in self?.loadSpeechModel() }
+        menuBar.onOpenWindow = { [weak self] in self?.openWindow(nil) }
+
         shortcuts.onPress = { [weak self] in self?.startDictation() }
         shortcuts.onRelease = { [weak self] in self?.stopDictation() }
         shortcuts.onDiscard = { [weak self] in self?.discardDictation() }
-        shortcuts.onHint = { [weak menuBar] hint in menuBar?.setHotKeyHint(hint) }
+        shortcuts.onChange = { [weak self] in self?.shortcutChanged() }
+
         pill.level = { [weak self] in self?.audioCapture.voiceLevel ?? 0 }
+        pill.isEnabled = preferences.isPillEnabled
+
+        connectSettings()
+
+        // Accessibility sends no change notification, so check again
+        // whenever Sunbaba comes forward.
+        _ = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPermissions() }
+        }
+
         // Also starts listening for the shortcut.
         refreshPermissions()
-
+        refreshSpeedChoices()
+        refreshLoginItem()
         loadSpeechModel()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        recorder.stop()
         shortcuts.stop()
         _ = audioCapture.stop()
     }
+
+    /// Brings the window forward, or opens it.
+    @objc func openWindow(_ sender: Any?) {
+        refreshPermissions()
+        refreshLoginItem()
+        settingsWindow.show()
+    }
+
+    // MARK: - Dictation
 
     private func startDictation() {
         Log.hotKey.info("Hold-to-talk pressed")
@@ -95,64 +131,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Stops the microphone and throws the audio away, when another key was
-    /// pressed during the hold (fn-Delete, for example).
+    /// pressed during the hold (fn-Delete, for example), or the shortcut
+    /// was suspended mid-hold.
     private func discardDictation() {
-        Log.hotKey.info("Recording discarded: another key was pressed")
+        Log.hotKey.info("Recording discarded")
         _ = audioCapture.stop()
         updateIndicator()
-    }
-
-    /// Loads the model at launch so the first dictation doesn't wait for
-    /// it. On first run this downloads it, with progress in the menu. Also
-    /// called by Try Again after a failure.
-    private func loadSpeechModel() {
-        guard !isLoadingModel else { return }
-        isLoadingModel = true
-        shownDownloadPercent = nil
-        menuBar?.setTryAgainVisible(false)
-        menuBar?.setStatus("Loading speech model…")
-        Task { @MainActor in
-            do {
-                try await self.transcriber.prepare { phase in
-                    Task { @MainActor in self.show(phase) }
-                }
-                self.menuBar?.setStatus(nil)
-            } catch Transcriber.TranscriberError.downloadFailed(let error) {
-                Log.transcription.error("Couldn't download the speech model: \(String(describing: error), privacy: .public)")
-                self.menuBar?.setStatus("Couldn't download the speech model")
-                self.menuBar?.setTryAgainVisible(true)
-            } catch {
-                Log.transcription.error("Couldn't load the speech model: \(String(describing: error), privacy: .public)")
-                self.menuBar?.setStatus("Couldn't load the speech model")
-                self.menuBar?.setTryAgainVisible(true)
-            }
-            self.isLoadingModel = false
-            self.isDownloadingModel = false
-            self.updateIndicator()
-        }
-    }
-
-    /// Shows download progress in whole percents, so the menu isn't
-    /// redrawn for every chunk.
-    private func show(_ phase: Transcriber.LoadPhase) {
-        // A progress update can arrive after the load has ended; ignore it.
-        guard isLoadingModel else { return }
-        switch phase {
-        case .downloading(let fraction):
-            let percent = Int((min(max(fraction, 0), 1) * 100).rounded(.down))
-            if percent != shownDownloadPercent {
-                shownDownloadPercent = percent
-                menuBar?.setStatus("Downloading speech model… \(percent)%")
-            }
-            if !isDownloadingModel {
-                isDownloadingModel = true
-                updateIndicator()
-            }
-        case .loading:
-            menuBar?.setStatus("Loading speech model…")
-            isDownloadingModel = false
-            updateIndicator()
-        }
     }
 
     private func transcribe(_ audio: CapturedAudio, timings: DictationTimings) {
@@ -176,9 +160,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             } catch Transcriber.TranscriberError.notReady {
                 Log.transcription.error("Dictation dropped: the speech model isn't ready")
-                self.menuBar?.setStatus(self.isDownloadingModel
-                    ? "Speech model is still downloading. Try again when it's done"
-                    : "Speech model isn't ready. Choose Try Again in the menu")
                 self.pill.show(.problem(self.isDownloadingModel ? .modelDownloading : .modelNotReady))
             } catch {
                 Log.transcription.error("Transcription failed: \(String(describing: error), privacy: .public)")
@@ -208,40 +189,287 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch outcome {
         case .pasted(let sentAt):
             Log.transcription.info("Pasted \(text.count, privacy: .public) characters at the cursor")
-            menuBar?.setStatus(nil)
             return sentAt
         case .copiedOnly:
             let copiedAt = ContinuousClock.now
             Log.transcription.error("Accessibility isn't allowed; copied the text instead of pasting")
-            menuBar?.setStatus("Copied. Allow Accessibility to paste automatically")
             pill.show(.problem(.copiedOnly))
             refreshPermissions()
             return copiedAt
         }
     }
 
-    /// Lists any missing permissions in the menu. Called at launch, each
-    /// time the menu opens and after a permission is asked for, so the list
-    /// clears as soon as the user turns a permission on in System Settings.
-    private func refreshPermissions() {
-        // Accessibility decides which shortcut can be listened for.
-        shortcuts.refresh()
-        let missing = Permission.missing
-        menuBar?.setMissingPermissions(missing)
-        if !missing.isEmpty {
-            let names = missing.map { $0.name }.joined(separator: ", ")
-            Log.permissions.debug("Missing permissions: \(names, privacy: .public)")
+    // MARK: - Speech model and speed
+
+    /// The model behind each speed on this Mac.
+    private var speedVariants: [Speed: String] = [:]
+
+    private func variant(for speed: Speed) -> String {
+        speedVariants[speed] ?? speedVariants[.auto] ?? Transcriber.recommendedVariant
+    }
+
+    private func refreshSpeedChoices() {
+        speedVariants = Transcriber.speedVariants
+        settings.speed = preferences.speed
+        settings.speedChoices = Speed.allCases.map { speed in
+            let variant = speedVariants[speed]
+            return SettingsModel.SpeedChoice(
+                speed: speed,
+                variant: variant,
+                isDownloaded: variant.map(Transcriber.isDownloaded) ?? false,
+                sizeText: variant.flatMap(ModelCatalog.downloadSizeText(of:))
+            )
         }
     }
 
-    /// The pill shows listening and transcribing; the menu bar icon only
-    /// changes for a download. Called after every change, including
-    /// errors, so both always clear.
+    /// Loads the model for the chosen speed. At launch this is so the
+    /// first dictation doesn't wait for it; on first run it downloads it.
+    /// For a speed change, the current model keeps working until the new
+    /// one is ready, and stays if the new one fails.
+    private func loadSpeechModel() {
+        guard !isLoadingModel else { return }
+        let speed = preferences.speed
+        let variant = variant(for: speed)
+        isLoadingModel = true
+        shownDownloadPercent = nil
+        modelFailure = nil
+        settings.modelStatus = .loading
+        updateIndicator()
+        Task { @MainActor in
+            do {
+                try await self.transcriber.prepare(variant: variant) { phase in
+                    Task { @MainActor in self.show(phase) }
+                }
+                self.hasModel = true
+                self.failedSpeed = nil
+                self.speedBeforeChange = nil
+                self.settings.modelStatus = .ready
+            } catch {
+                let reason: String
+                if case Transcriber.TranscriberError.downloadFailed(let underlying) = error {
+                    Log.transcription.error("Couldn't download the speech model: \(String(describing: underlying), privacy: .public)")
+                    reason = "Couldn't download the speech model: \(underlying.localizedDescription)"
+                } else {
+                    Log.transcription.error("Couldn't load the speech model: \(String(describing: error), privacy: .public)")
+                    reason = "Couldn't load the speech model: \(error.localizedDescription)"
+                }
+                self.modelFailure = reason
+                self.settings.modelStatus = .failed(reason)
+                if let previous = self.speedBeforeChange, self.hasModel {
+                    // The old model is still in use: show its speed, and
+                    // let Try Again retry the change.
+                    self.failedSpeed = speed
+                    self.preferences.speed = previous
+                }
+                self.speedBeforeChange = nil
+            }
+            self.isLoadingModel = false
+            self.isDownloadingModel = false
+            self.refreshSpeedChoices()
+            self.updateIndicator()
+        }
+    }
+
+    /// Shows progress in whole percents, so the window isn't redrawn for
+    /// every chunk.
+    private func show(_ phase: Transcriber.LoadPhase) {
+        // A progress update can arrive after the load has ended; ignore it.
+        guard isLoadingModel else { return }
+        switch phase {
+        case .downloading(let fraction):
+            let percent = Int((min(max(fraction, 0), 1) * 100).rounded(.down))
+            if percent != shownDownloadPercent || !isDownloadingModel {
+                shownDownloadPercent = percent
+                isDownloadingModel = true
+                settings.modelStatus = .downloading(percent: percent)
+                updateIndicator()
+            }
+        case .loading:
+            isDownloadingModel = false
+            settings.modelStatus = .loading
+            updateIndicator()
+        }
+    }
+
+    /// From the window's speed control. A model that isn't on disk yet
+    /// asks first, showing its download size.
+    private func chooseSpeed(_ speed: Speed, confirmed: Bool) {
+        guard !isLoadingModel else { return }
+        settings.speedNote = nil
+        guard let variant = speedVariants[speed] else {
+            settings.speedNote = "\(speed.title) isn't available on this Mac."
+            return
+        }
+        if speed == preferences.speed, modelFailure == nil { return }
+        if !confirmed, !Transcriber.isDownloaded(variant) {
+            settings.pendingDownload = SettingsModel.PendingDownload(
+                speed: speed,
+                variant: variant,
+                sizeText: ModelCatalog.downloadSizeText(of: variant)
+            )
+            return
+        }
+        // After a failed change the saved speed is the one still in use.
+        if hasModel {
+            speedBeforeChange = preferences.speed
+        }
+        preferences.speed = speed
+        settings.speed = speed
+        loadSpeechModel()
+    }
+
+    private func tryAgain() {
+        if let failedSpeed {
+            chooseSpeed(failedSpeed, confirmed: true)
+        } else {
+            loadSpeechModel()
+        }
+    }
+
+    // MARK: - Shortcut
+
+    private func shortcutChanged() {
+        let configured = shortcuts.configured
+        menuBar?.setHotKeyHint(shortcuts.hint)
+        settings.shortcut = configured.displayName
+        settings.isFnShortcut = configured == .fn
+        if let plan = shortcuts.plan {
+            settings.activeShortcut = plan.active.displayName
+            settings.shortcutNote = plan.active == plan.configured
+                ? nil
+                : "\(plan.configured.displayName) needs Accessibility, so \(plan.active.displayName) works for now."
+        }
+        if let failure = shortcuts.failure {
+            settings.shortcutNote = failure
+        }
+        updateIndicator()
+    }
+
+    private func startRecordingShortcut() {
+        // Stops any dictation in progress, so recording can't trigger one.
+        shortcuts.suspend()
+        settings.recorder = .recording
+        recorder.start()
+    }
+
+    private func finishRecordingShortcut(_ outcome: ShortcutRecorder.Outcome) {
+        switch outcome {
+        case .cancelled:
+            settings.recorder = .idle
+        case .rejected:
+            settings.recorder = .rejected
+        case .captured(let shortcut):
+            switch shortcuts.change(to: shortcut) {
+            case .applied: settings.recorder = .idle
+            case .rejected: settings.recorder = .rejected
+            case .taken: settings.recorder = .taken(shortcut.displayName)
+            case .failed: settings.recorder = .failed(shortcut.displayName)
+            }
+        }
+        shortcuts.resume()
+        shortcutChanged()
+    }
+
+    private func cancelRecordingShortcut() {
+        guard recorder.isRecording || shortcuts.isSuspended else { return }
+        recorder.stop()
+        settings.recorder = .idle
+        shortcuts.resume()
+        shortcutChanged()
+    }
+
+    // MARK: - Window
+
+    private func connectSettings() {
+        settingsWindow.onBecomeKey = { [weak self] in self?.refreshPermissions() }
+        settingsWindow.onClose = { [weak self] in self?.cancelRecordingShortcut() }
+        recorder.onFinish = { [weak self] outcome in self?.finishRecordingShortcut(outcome) }
+
+        settings.isPillEnabled = preferences.isPillEnabled
+        settings.onRecordShortcut = { [weak self] in self?.startRecordingShortcut() }
+        settings.onCancelRecording = { [weak self] in self?.cancelRecordingShortcut() }
+        settings.onResetShortcut = { [weak self] in
+            guard let self else { return }
+            _ = self.shortcuts.change(to: .fn)
+            self.settings.recorder = .idle
+            self.shortcutChanged()
+        }
+        settings.onChooseSpeed = { [weak self] speed in self?.chooseSpeed(speed, confirmed: false) }
+        settings.onConfirmDownload = { [weak self] speed in self?.chooseSpeed(speed, confirmed: true) }
+        settings.onTryAgain = { [weak self] in self?.tryAgain() }
+        settings.onSetPillEnabled = { [weak self] enabled in
+            guard let self else { return }
+            self.preferences.isPillEnabled = enabled
+            self.settings.isPillEnabled = enabled
+            self.pill.isEnabled = enabled
+        }
+        settings.onSetOpenAtLogin = { [weak self] enabled in
+            guard let self else { return }
+            do {
+                try LoginItem.set(enabled)
+                self.settings.loginItemError = nil
+            } catch {
+                Log.permissions.error("Couldn't change Open at login: \(String(describing: error), privacy: .public)")
+                self.settings.loginItemError = "Couldn't change this: \(error.localizedDescription)"
+            }
+            self.refreshLoginItem()
+        }
+        settings.onOpenLoginItems = { LoginItem.openSettings() }
+        settings.onAllow = { [weak self] permission in
+            Task { @MainActor in
+                await PermissionRequester.request(permission)
+                self?.refreshPermissions()
+            }
+        }
+        settings.onOpenKeyboardSettings = {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    private func refreshLoginItem() {
+        settings.loginItem = LoginItem.state
+    }
+
+    /// Checks permissions again. Called at launch, when the menu opens,
+    /// when Sunbaba or its window comes forward and after a permission is
+    /// asked for, so the window updates as soon as the user turns one on
+    /// in System Settings.
+    private func refreshPermissions() {
+        // Accessibility decides which shortcut can be listened for.
+        shortcuts.refresh()
+        missingPermissions = Permission.missing
+        settings.microphone = Permission.microphone.status
+        settings.accessibility = Permission.accessibility.status
+        if !missingPermissions.isEmpty {
+            let names = missingPermissions.map { $0.name }.joined(separator: ", ")
+            Log.permissions.debug("Missing permissions: \(names, privacy: .public)")
+        }
+        updateIndicator()
+    }
+
+    /// The pill shows listening and transcribing; the red dot, the
+    /// "Open Sunbaba…" icon and the window's top line show downloads and
+    /// anything that needs attention. Called after every change, including
+    /// errors, so all of them clear.
     private func updateIndicator() {
         pill.update(
             isListening: audioCapture.isCapturing,
             pendingTranscriptions: dictationsInFlight.count
         )
-        menuBar?.setIndicator(isDownloadingModel ? .downloading : .idle)
+        let health = AppHealth(
+            microphoneMissing: missingPermissions.contains(.microphone),
+            accessibilityMissing: missingPermissions.contains(.accessibility),
+            modelFailed: modelFailure != nil,
+            shortcutFailed: shortcuts.failure != nil,
+            isDownloading: isDownloadingModel,
+            downloadPercent: shownDownloadPercent,
+            hasModel: hasModel
+        )
+        if settings.health != health {
+            settings.health = health
+        }
+        menuBar?.setHealth(health)
     }
 }

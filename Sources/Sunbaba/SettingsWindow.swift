@@ -1,0 +1,523 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+/// What the window shows, and what its controls ask for. `AppDelegate`
+/// keeps it up to date and handles the requests.
+@MainActor
+final class SettingsModel: ObservableObject {
+    enum RecorderState: Equatable {
+        case idle
+        /// Waiting for keys. Escape cancels.
+        case recording
+        /// A plain key, or a combination without ⌘ or ⌃.
+        case rejected
+        /// Another app has the shortcut named; the previous one stays.
+        case taken(String)
+        /// It couldn't be set up; the previous one stays.
+        case failed(String)
+    }
+
+    enum ModelStatus: Equatable {
+        case ready
+        case loading
+        case downloading(percent: Int)
+        case failed(String)
+    }
+
+    enum LoginItemState: Equatable {
+        case off
+        case on
+        /// Registered, but the user has to allow it in Login Items.
+        case needsApproval
+    }
+
+    struct SpeedChoice: Equatable, Identifiable {
+        let speed: Speed
+        /// Nil if this Mac has no model for the speed.
+        let variant: String?
+        let isDownloaded: Bool
+        let sizeText: String?
+
+        var id: Speed { speed }
+    }
+
+    /// A speed waiting for the user to agree to its download.
+    struct PendingDownload: Equatable, Identifiable {
+        let speed: Speed
+        let variant: String
+        let sizeText: String?
+
+        var id: Speed { speed }
+
+        var message: String {
+            let size = sizeText.map { " (\($0))" } ?? ""
+            return "\(speed.title) uses \(variant)\(size). Dictation keeps working with the current model while it downloads."
+        }
+    }
+
+    @Published var health = AppHealth()
+    /// The shortcut that works right now, which is ⌃⌥Space while `fn`
+    /// waits for Accessibility.
+    @Published var activeShortcut = Shortcut.fn.displayName
+    /// The chosen shortcut.
+    @Published var shortcut = Shortcut.fn.displayName
+    @Published var isFnShortcut = true
+    /// Why the chosen shortcut isn't the one that works right now.
+    @Published var shortcutNote: String?
+    @Published var recorder: RecorderState = .idle
+
+    @Published var speed: Speed = .auto
+    @Published var speedChoices: [SpeedChoice] = []
+    @Published var speedNote: String?
+    @Published var pendingDownload: PendingDownload?
+    @Published var modelStatus: ModelStatus = .loading
+
+    @Published var isPillEnabled = true
+    @Published var loginItem: LoginItemState = .off
+    @Published var loginItemError: String?
+
+    @Published var microphone: Permission.Status = .notDetermined
+    @Published var accessibility: Permission.Status = .denied
+
+    var onRecordShortcut: (() -> Void)?
+    var onCancelRecording: (() -> Void)?
+    var onResetShortcut: (() -> Void)?
+    var onChooseSpeed: ((Speed) -> Void)?
+    var onConfirmDownload: ((Speed) -> Void)?
+    var onTryAgain: (() -> Void)?
+    var onSetPillEnabled: ((Bool) -> Void)?
+    var onSetOpenAtLogin: ((Bool) -> Void)?
+    var onOpenLoginItems: (() -> Void)?
+    var onAllow: ((Permission) -> Void)?
+    var onOpenKeyboardSettings: (() -> Void)?
+
+    /// A model is downloading or loading, so speed can't change yet.
+    var isModelBusy: Bool {
+        switch modelStatus {
+        case .loading, .downloading: return true
+        case .ready, .failed: return false
+        }
+    }
+}
+
+/// A plain `NSWindow` holding the SwiftUI page. Reused while open; the app
+/// comes forward to show it, but gets no Dock icon.
+@MainActor
+final class SettingsWindowController: NSObject, NSWindowDelegate {
+    private let model: SettingsModel
+    private var window: NSWindow?
+
+    /// The window became key, so permissions should be checked again
+    /// (Accessibility sends no change notification).
+    var onBecomeKey: (() -> Void)?
+    var onClose: (() -> Void)?
+
+    init(model: SettingsModel) {
+        self.model = model
+        super.init()
+    }
+
+    func show() {
+        let window = self.window ?? makeWindow()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeWindow() -> NSWindow {
+        let hosting = NSHostingController(rootView: SettingsView(model: model))
+        let window = NSWindow(contentViewController: hosting)
+        window.title = "Sunbaba"
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        self.window = window
+        return window
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        onBecomeKey?()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose?()
+    }
+}
+
+/// Open at login, through `SMAppService`. Only works from the built
+/// `.app`, not `swift run`.
+enum LoginItem {
+    static var state: SettingsModel.LoginItemState {
+        switch SMAppService.mainApp.status {
+        case .enabled: return .on
+        case .requiresApproval: return .needsApproval
+        default: return .off
+        }
+    }
+
+    static func set(_ enabled: Bool) throws {
+        if enabled {
+            try SMAppService.mainApp.register()
+        } else {
+            try SMAppService.mainApp.unregister()
+        }
+    }
+
+    static func openSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+}
+
+/// A main menu that is never seen (Sunbaba has no menu bar of its own),
+/// so ⌘W, ⌘Q and ⌘, work while the window is in front.
+enum MainMenu {
+    static func make() -> NSMenu {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Sunbaba")
+        appMenu.addItem(withTitle: "Open Sunbaba…", action: #selector(AppDelegate.openWindow(_:)), keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Sunbaba", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+
+        return main
+    }
+}
+
+/// Records a new shortcut from key presses in the window. Every key press
+/// is swallowed while recording, so nothing types into the window.
+@MainActor
+final class ShortcutRecorderController {
+    var onFinish: ((ShortcutRecorder.Outcome) -> Void)?
+
+    private var recorder = ShortcutRecorder()
+    private var monitor: Any?
+
+    var isRecording: Bool { monitor != nil }
+
+    func start() {
+        stop()
+        recorder = ShortcutRecorder()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            let isKeyDown = event.type == .keyDown
+            let keyCode = event.keyCode
+            let flags = event.modifierFlags.rawValue
+            let characters = isKeyDown ? event.charactersIgnoringModifiers : nil
+            let swallowed = self?.receive(isKeyDown: isKeyDown, keyCode: keyCode, flags: flags, characters: characters) ?? false
+            return swallowed ? nil : event
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+    }
+
+    private nonisolated func receive(isKeyDown: Bool, keyCode: UInt16, flags: UInt, characters: String?) -> Bool {
+        // Local monitors call back on the main thread.
+        MainActor.assumeIsolated {
+            handle(isKeyDown: isKeyDown, keyCode: keyCode, flags: flags, characters: characters)
+        }
+    }
+
+    private func handle(isKeyDown: Bool, keyCode: UInt16, flags: UInt, characters: String?) -> Bool {
+        guard isRecording else { return false }
+        let outcome = isKeyDown
+            ? recorder.keyDown(keyCode: keyCode, flags: flags, characters: characters)
+            : recorder.flagsChanged(keyCode: keyCode, flags: flags)
+        if let outcome {
+            stop()
+            onFinish?(outcome)
+        }
+        return true
+    }
+}
+
+// MARK: - Views
+
+struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                StatusHeader(model: model)
+            }
+            DictationSection(model: model)
+            GeneralSection(model: model)
+            PermissionsSection(model: model)
+        }
+        .formStyle(.grouped)
+        .frame(width: 520, height: 600)
+        .alert(
+            "Download a new speech model?",
+            isPresented: Binding(
+                get: { model.pendingDownload != nil },
+                set: { if !$0 { model.pendingDownload = nil } }
+            ),
+            presenting: model.pendingDownload
+        ) { pending in
+            Button("Download") { model.onConfirmDownload?(pending.speed) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.message)
+        }
+    }
+}
+
+private struct StatusHeader: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+            Text(model.health.headline.text)
+                .font(.headline)
+            Spacer()
+            Text("Hold \(model.activeShortcut)")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var color: Color {
+        switch model.health.headline {
+        case .ready: return .green
+        case .preparing: return .yellow
+        case .attention: return .red
+        }
+    }
+}
+
+private struct DictationSection: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section("Dictation") {
+            ShortcutRow(model: model)
+            if model.isFnShortcut {
+                HStack {
+                    Text("fn may also open the emoji picker. Set “Press 🌐 key to” to Do Nothing.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Keyboard Settings…") { model.onOpenKeyboardSettings?() }
+                }
+            }
+            SpeedRow(model: model)
+            ModelStatusRow(model: model)
+        }
+    }
+}
+
+private struct ShortcutRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent("Shortcut (hold to talk)") {
+                HStack {
+                    if model.recorder == .recording {
+                        Text("Press keys…")
+                            .foregroundStyle(.secondary)
+                        Button("Cancel") { model.onCancelRecording?() }
+                    } else {
+                        Button {
+                            model.onRecordShortcut?()
+                        } label: {
+                            Label(model.shortcut, systemImage: "pencil")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        if !model.isFnShortcut {
+                            Button("Reset") { model.onResetShortcut?() }
+                        }
+                    }
+                }
+            }
+            if let message = recorderMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if let note = model.shortcutNote {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var recorderMessage: String? {
+        switch model.recorder {
+        case .idle:
+            return nil
+        case .recording:
+            return "Press fn or a right-hand modifier on its own, or a key with ⌘ or ⌃. Esc cancels."
+        case .rejected:
+            return "Use fn, a right-hand modifier, or a key with ⌘ or ⌃, so it doesn't get in the way of typing."
+        case .taken(let name):
+            return "\(name) is used by another app. Still using \(model.shortcut)."
+        case .failed(let name):
+            return "Couldn't set up \(name). Still using \(model.shortcut)."
+        }
+    }
+}
+
+private struct SpeedRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Speed", selection: Binding(
+                get: { model.speed },
+                set: { model.onChooseSpeed?($0) }
+            )) {
+                ForEach(Speed.allCases) { speed in
+                    Text(speed.title).tag(speed)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(model.isModelBusy)
+            if let caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var caption: String? {
+        if let note = model.speedNote { return note }
+        guard let choice = model.speedChoices.first(where: { $0.speed == model.speed }),
+              let variant = choice.variant
+        else { return nil }
+        return "Uses \(variant)"
+    }
+}
+
+private struct ModelStatusRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        switch model.modelStatus {
+        case .ready:
+            EmptyView()
+        case .loading:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Loading speech model…")
+                Spacer()
+                if model.health.hasModel {
+                    Text("Current model still works")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        case .downloading(let percent):
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView(value: Double(percent), total: 100)
+                HStack {
+                    Text("Downloading speech model… \(percent)%")
+                    Spacer()
+                    if model.health.hasModel {
+                        Text("Current model still works")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        case .failed(let reason):
+            HStack {
+                Text(reason)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Try Again") { model.onTryAgain?() }
+            }
+        }
+    }
+}
+
+private struct GeneralSection: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section("General") {
+            Toggle("On-screen indicator", isOn: Binding(
+                get: { model.isPillEnabled },
+                set: { model.onSetPillEnabled?($0) }
+            ))
+            Toggle("Open at login", isOn: Binding(
+                get: { model.loginItem != .off },
+                set: { model.onSetOpenAtLogin?($0) }
+            ))
+            if model.loginItem == .needsApproval {
+                HStack {
+                    Text("Allow Sunbaba in Login Items to finish turning this on.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Login Items…") { model.onOpenLoginItems?() }
+                }
+            }
+            if let error = model.loginItemError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+}
+
+private struct PermissionsSection: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section("Permissions") {
+            PermissionRow(permission: .microphone, status: model.microphone) {
+                model.onAllow?(.microphone)
+            }
+            PermissionRow(permission: .accessibility, status: model.accessibility) {
+                model.onAllow?(.accessibility)
+            }
+        }
+    }
+}
+
+private struct PermissionRow: View {
+    let permission: Permission
+    let status: Permission.Status
+    let onAllow: () -> Void
+
+    var body: some View {
+        LabeledContent {
+            if status == .granted {
+                Text("Allowed")
+                    .foregroundStyle(.secondary)
+            } else {
+                Button("Allow…", action: onAllow)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(permission.name)
+                Text("Needed \(permission.reason)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}

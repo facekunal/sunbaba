@@ -1,72 +1,49 @@
 import AppKit
 
-/// Owns the menu bar icon and its menu.
+/// Owns the menu bar icon and its menu: title, shortcut hint,
+/// "Open Sunbaba…" and Quit. Everything else is in the window.
 ///
-/// Later V0 pieces (hotkey, listening/processing indicator, permissions,
-/// model download) hook in here: they add menu items or change the icon.
+/// The icon is always the waveform and follows the menu bar's light or
+/// dark appearance. A small red dot is added while a model downloads or
+/// something needs attention.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
-    /// What the menu bar icon shows. Listening and transcribing don't
-    /// change it: macOS shows its own microphone dot, and the on-screen
-    /// pill shows progress.
-    enum Indicator: Equatable {
-        case idle
-        /// First run, while the speech model downloads.
-        case downloading
-
-        fileprivate var symbolName: String {
-            switch self {
-            case .idle: return "waveform"
-            case .downloading: return "arrow.down.circle"
-            }
-        }
-
-        fileprivate var label: String {
-            switch self {
-            case .idle: return "Sunbaba"
-            case .downloading: return "Sunbaba: downloading the speech model"
-            }
-        }
-    }
-
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
     private let hotKeyHintItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let tryAgainItem = NSMenuItem(title: "Try Again", action: nil, keyEquivalent: "")
-    private let permissionsSeparator = NSMenuItem.separator()
-    private var permissionItems: [NSMenuItem] = []
+    private let openItem = NSMenuItem(title: "Open Sunbaba…", action: nil, keyEquivalent: ",")
+    private let dot = NSView()
 
     /// Called just before the menu opens, so its contents can be refreshed.
     var onMenuWillOpen: (() -> Void)?
-    /// Called when a "Allow …" permission item is chosen.
-    var onPermissionChosen: ((Permission) -> Void)?
-    /// Called when Try Again is chosen, after the speech model failed.
-    var onTryAgain: (() -> Void)?
+    /// Called when "Open Sunbaba…" is chosen.
+    var onOpenWindow: (() -> Void)?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
 
-        setIndicator(.idle)
+        if let button = statusItem.button {
+            let image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Sunbaba")
+            image?.isTemplate = true
+            button.image = image
+            addDot(to: button)
+        }
+        setHealth(AppHealth())
 
         let titleItem = NSMenuItem(title: "Sunbaba", action: nil, keyEquivalent: "")
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
-        for item in [hotKeyHintItem, statusLineItem] {
-            item.isEnabled = false
-            item.isHidden = true
-            menu.addItem(item)
-        }
+        hotKeyHintItem.isEnabled = false
+        hotKeyHintItem.isHidden = true
+        menu.addItem(hotKeyHintItem)
 
-        tryAgainItem.action = #selector(tryAgainChosen(_:))
-        tryAgainItem.target = self
-        tryAgainItem.isHidden = true
-        menu.addItem(tryAgainItem)
+        menu.addItem(.separator())
 
-        permissionsSeparator.isHidden = true
-        menu.addItem(permissionsSeparator)
+        openItem.action = #selector(openChosen(_:))
+        openItem.target = self
+        menu.addItem(openItem)
 
         menu.addItem(.separator())
 
@@ -94,61 +71,46 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         hotKeyHintItem.isHidden = false
     }
 
-    /// Shows what the app is doing (for example, loading the speech model).
-    /// Pass nil to hide it.
-    func setStatus(_ text: String?) {
-        statusLineItem.title = text ?? ""
-        statusLineItem.isHidden = (text == nil)
-    }
+    /// Shows or hides the red dot, and sets the icon on "Open Sunbaba…":
+    /// a warning when something needs attention, a down arrow while a
+    /// model downloads.
+    func setHealth(_ health: AppHealth) {
+        dot.isHidden = !health.showsDot
 
-    /// Shows or hides the Try Again item, offered after the speech model
-    /// fails to download or load.
-    func setTryAgainVisible(_ visible: Bool) {
-        tryAgainItem.isHidden = !visible
-    }
-
-    @objc private func tryAgainChosen(_ sender: NSMenuItem) {
-        onTryAgain?()
-    }
-
-    /// Switches the menu bar icon between idle and downloading. It follows
-    /// the menu bar's light or dark appearance.
-    func setIndicator(_ indicator: Indicator) {
-        guard let button = statusItem.button else { return }
-        let image = NSImage(systemSymbolName: indicator.symbolName, accessibilityDescription: indicator.label)
-        image?.isTemplate = true
-        button.image = image
-        button.toolTip = indicator.label
-        button.setAccessibilityLabel(indicator.label)
-    }
-
-    /// Lists the permissions that still need granting, each as an item that
-    /// fixes it. An empty list hides the section.
-    func setMissingPermissions(_ missing: [Permission]) {
-        for item in permissionItems {
-            menu.removeItem(item)
+        let label: String
+        switch health.openItemIcon {
+        case .warning:
+            openItem.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Needs attention")
+            label = "Sunbaba: needs attention"
+        case .download:
+            openItem.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: "Downloading")
+            label = "Sunbaba: downloading a speech model"
+        case nil:
+            openItem.image = nil
+            label = "Sunbaba"
         }
-        permissionItems = missing.map { permission in
-            let item = NSMenuItem(
-                title: "Allow \(permission.name) \(permission.reason)…",
-                action: #selector(permissionItemChosen(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = permission
-            item.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
-            return item
-        }
-        var index = menu.index(of: permissionsSeparator) + 1
-        for item in permissionItems {
-            menu.insertItem(item, at: index)
-            index += 1
-        }
-        permissionsSeparator.isHidden = missing.isEmpty
+        statusItem.button?.toolTip = label
+        statusItem.button?.setAccessibilityLabel(label)
     }
 
-    @objc private func permissionItemChosen(_ sender: NSMenuItem) {
-        guard let permission = sender.representedObject as? Permission else { return }
-        onPermissionChosen?(permission)
+    @objc private func openChosen(_ sender: NSMenuItem) {
+        onOpenWindow?()
+    }
+
+    /// A red dot at the icon's top right. It sits on top of the template
+    /// image, so the waveform still follows the menu bar's appearance.
+    private func addDot(to button: NSStatusBarButton) {
+        dot.wantsLayer = true
+        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
+        dot.layer?.cornerRadius = 3
+        dot.isHidden = true
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(dot)
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: 6),
+            dot.heightAnchor.constraint(equalToConstant: 6),
+            dot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -2),
+            dot.topAnchor.constraint(equalTo: button.topAnchor, constant: 3),
+        ])
     }
 }
