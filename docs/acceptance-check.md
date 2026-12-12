@@ -39,19 +39,29 @@ The build is signed ad hoc, so macOS can treat each rebuild as a new app. If pas
 ## 3. First launch
 
 1. `open build/Sunbaba.app`.
-2. The menu bar icon should be a down arrow, and its menu should show "Downloading speech model…" with a rising percentage, then "Loading speech model…", then the waveform icon. Note how long the download took (the log line "Model downloaded in … s").
-3. The menu should list "Allow Microphone…" and "Allow Accessibility…". Choose each: allow the microphone in macOS's prompt, and turn Sunbaba on in the Accessibility pane that opens. Reopen the menu: both items should be gone.
-4. The menu should say "Hold ⌃⌥Space to talk". If it says the shortcut is used by another app, note which app and stop here: the shortcut needs changing first.
+2. The menu bar icon should be a waveform with a small red dot, and "Open Sunbaba…" in its menu should have a warning icon (permissions are missing). Choose it: the window comes to the front and shows "Downloading speech model…" with a rising percentage, then "Loading speech model…". Note how long the download took (the log line "Model downloaded in … s").
+3. The window's Permissions should show Microphone and Accessibility with Allow… buttons. Click Allow… for Microphone only and allow it in macOS's prompt. The row should say Allowed.
+4. Click Keyboard Settings… in the window and set "Press 🌐 key to" to "Do Nothing".
+5. Without Accessibility, the menu should say "Hold ⌃⌥Space to talk (fn needs Accessibility)", and holding ⌃⌥Space should record. If it says the shortcut is used by another app, note which app and stop here.
+6. Click Allow… for Accessibility and turn Sunbaba on in the pane that opens. Within a few seconds, without relaunching, the menu should say "Hold fn to talk". Back in the window, both rows should say Allowed, and the red dot and the warning icon should be gone.
+7. Under Privacy & Security > Input Monitoring, Sunbaba should be off or not listed, and holding `fn` in another app should still record.
 
 ## 4. Works in a browser, a code editor and a chat app
 
-In each app, click into a text field, copy something to the clipboard first (any word), then hold ⌃⌥Space, say a sentence, and let go.
+In each app, click into a text field, copy something to the clipboard first (any word), then hold `fn`, say a sentence, and let go.
 
 - [ ] **Browser** (Safari or Chrome, for example a search box or a Google Doc): the sentence appears at the cursor.
 - [ ] **Code editor** (VS Code, Xcode or similar): the sentence appears at the cursor.
 - [ ] **Chat app** (Slack, Messages or similar): the sentence appears in the message box and is not sent.
 - [ ] After each one, ⌘V pastes the word you copied before, so the clipboard was put back.
-- [ ] While holding the shortcut the icon is a red microphone, then a circled ellipsis, then the waveform again.
+- [ ] `fn`+Delete and `fn`+an arrow key paste nothing.
+- [ ] While holding the shortcut the pill at the bottom of the screen shows a red dot with bars that move with your voice, then "Transcribing", then "Pasted" for under a second. The menu bar icon stays a waveform.
+- [ ] Clicking where the pill is, while it shows, clicks the window behind it, and the text still pastes into the app that had focus.
+- [ ] With an app in full screen (green button), the pill appears over it.
+- [ ] Quickly pressing `fn`-Delete doesn't flash the pill.
+- [ ] With Accessibility turned off, the pill says "Copied. Press ⌘V".
+- [ ] With System Settings > Accessibility > Display > Reduce motion on, the pill shows a still red dot without bars.
+- [ ] The log line "Microphone started … ms after the shortcut was pressed" is about the same as before this change.
 
 ## 5. Latency on a 10-second clip
 
@@ -66,11 +76,23 @@ If the total is well over 1 second, the transcribe step is almost always the cau
 
 1. Quit Sunbaba from its menu.
 2. Turn Wi-Fi off (and unplug Ethernet if any).
-3. `open build/Sunbaba.app`. The menu should go from "Loading speech model…" to ready, with no download and no error.
+3. `open build/Sunbaba.app`. The window should go from "Loading speech model…" to "Ready to dictate", with no download, no error and no red dot.
 4. Dictate a sentence into any text field: it should appear.
 5. Turn Wi-Fi back on.
 
-## 7. No audio is written to disk
+## 7. The window
+
+1. Choose "Open Sunbaba…" from the menu: the window comes to the front. Press ⌘W: it closes. Press ⌘, while it's in front to bring it back.
+2. With the window in front, hold `fn` and speak: it records, and the pill shows as usual.
+3. Click the shortcut and press ⌘⇧D: it should change at once, and holding ⌘⇧D (not `fn`) should record. Quit and reopen Sunbaba: ⌘⇧D should still be the shortcut. Click Reset to go back to `fn`.
+4. Click the shortcut and press a plain letter: it should say the shortcut isn't allowed, and `fn` should still work. Click it again and press Esc: nothing changes.
+5. Click the shortcut and press a combination another app already uses, if you know one. It should say so, and the old shortcut should still work.
+6. Click Faster. It should show the model and its download size and ask first. Download it: the window shows progress and "Current model still works", and dictating during the download still pastes text. The menu bar icon has a red dot and "Open Sunbaba…" a download arrow until it finishes. Note the models the speed choices use (the caption under Speed) for each of Faster, Auto and More accurate.
+7. Turn Wi-Fi off, switch back to Auto, then to Faster again: both should switch without downloading. Turn Wi-Fi back on.
+8. Turn off On-screen indicator: dictating shows no pill. Turn it back on.
+9. Turn on Open at login, restart the Mac, and check Sunbaba starts. (If it asks, allow it in System Settings > General > Login Items.)
+
+## 8. No audio is written to disk
 
 1. Mark the time: `touch /tmp/sunbaba-marker`.
 2. Dictate two or three times.
@@ -98,6 +120,15 @@ Model: <variant>, first download took <n> s
 - [ ] Works in a code editor: <app>
 - [ ] Works in a chat app: <app>
 - [ ] Clipboard put back after paste
+- [ ] `fn` works with Input Monitoring off
+- [ ] ⌃⌥Space works without Accessibility; `fn` works after allowing it, with no relaunch
+- [ ] `fn`+Delete and `fn`+arrow paste nothing
+- [ ] Pill shows listening with moving bars, transcribing and pasted; clicks pass through; shows over full screen; still dot with Reduce Motion
+- [ ] Window opens in front, ⌘W closes it, `fn` records while it's focused
+- [ ] New shortcut works at once and after a relaunch; a refused or taken one leaves the old one working
+- [ ] Speed change shows progress, dictation works meanwhile, switching back works with Wi-Fi off. Models: Faster <variant>, Auto <variant>, More accurate <variant>
+- [ ] Red dot and menu icon for a download and a missing permission, gone afterwards
+- [ ] Permission rows update after System Settings; Open at login survives a restart
 - [ ] 10-second clip totals: <ms>, <ms>, <ms> (target about 1000 ms)
 - [ ] Works with Wi-Fi off
 - [ ] No audio files written, no transcript text in logs

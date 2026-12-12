@@ -4,13 +4,13 @@ import AVFoundation
 
 /// The macOS permissions Sunbaba needs.
 ///
-/// The hold-to-talk shortcut needs none: it is registered with Carbon's
-/// `RegisterEventHotKey`, which works without Accessibility or Input
-/// Monitoring.
+/// A key-combination shortcut needs none: it is registered with Carbon's
+/// `RegisterEventHotKey`. A modifier held on its own, such as `fn`, needs
+/// Accessibility.
 enum Permission: CaseIterable {
     /// To record while the shortcut is held.
     case microphone
-    /// To send Command-V to the active app when pasting.
+    /// To notice `fn` in other apps, and to send Command-V when pasting.
     case accessibility
 
     enum Status {
@@ -44,7 +44,7 @@ enum Permission: CaseIterable {
     var reason: String {
         switch self {
         case .microphone: return "to hear you while you hold the shortcut"
-        case .accessibility: return "to paste text at your cursor"
+        case .accessibility: return "to use the fn key and paste text at your cursor"
         }
     }
 
