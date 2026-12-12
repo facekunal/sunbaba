@@ -40,17 +40,21 @@ The build is signed ad hoc, so macOS can treat each rebuild as a new app. If pas
 
 1. `open build/Sunbaba.app`.
 2. The menu bar icon should be a down arrow, and its menu should show "Downloading speech model…" with a rising percentage, then "Loading speech model…", then the waveform icon. Note how long the download took (the log line "Model downloaded in … s").
-3. The menu should list "Allow Microphone…" and "Allow Accessibility…". Choose each: allow the microphone in macOS's prompt, and turn Sunbaba on in the Accessibility pane that opens. Reopen the menu: both items should be gone.
-4. The menu should say "Hold ⌃⌥Space to talk". If it says the shortcut is used by another app, note which app and stop here: the shortcut needs changing first.
+3. The menu should list "Allow Microphone…" and "Allow Accessibility…". Choose only "Allow Microphone…" and allow it in macOS's prompt.
+4. Set System Settings > Keyboard > "Press 🌐 key to" to "Do Nothing".
+5. Without Accessibility, the menu should say "Hold ⌃⌥Space to talk (fn needs Accessibility)", and holding ⌃⌥Space should record. If it says the shortcut is used by another app, note which app and stop here.
+6. Choose "Allow Accessibility…" and turn Sunbaba on in the pane that opens. Within a few seconds, without relaunching, the menu should say "Hold fn to talk". Both "Allow …" items should be gone.
+7. Under Privacy & Security > Input Monitoring, Sunbaba should be off or not listed, and holding `fn` in another app should still record.
 
 ## 4. Works in a browser, a code editor and a chat app
 
-In each app, click into a text field, copy something to the clipboard first (any word), then hold ⌃⌥Space, say a sentence, and let go.
+In each app, click into a text field, copy something to the clipboard first (any word), then hold `fn`, say a sentence, and let go.
 
 - [ ] **Browser** (Safari or Chrome, for example a search box or a Google Doc): the sentence appears at the cursor.
 - [ ] **Code editor** (VS Code, Xcode or similar): the sentence appears at the cursor.
 - [ ] **Chat app** (Slack, Messages or similar): the sentence appears in the message box and is not sent.
 - [ ] After each one, ⌘V pastes the word you copied before, so the clipboard was put back.
+- [ ] `fn`+Delete and `fn`+an arrow key paste nothing.
 - [ ] While holding the shortcut the icon is a red microphone, then a circled ellipsis, then the waveform again.
 
 ## 5. Latency on a 10-second clip
@@ -98,6 +102,9 @@ Model: <variant>, first download took <n> s
 - [ ] Works in a code editor: <app>
 - [ ] Works in a chat app: <app>
 - [ ] Clipboard put back after paste
+- [ ] `fn` works with Input Monitoring off
+- [ ] ⌃⌥Space works without Accessibility; `fn` works after allowing it, with no relaunch
+- [ ] `fn`+Delete and `fn`+arrow paste nothing
 - [ ] 10-second clip totals: <ms>, <ms>, <ms> (target about 1000 ms)
 - [ ] Works with Wi-Fi off
 - [ ] No audio files written, no transcript text in logs

@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
-    private let hotKey = HoldToTalkHotKey()
+    private let shortcuts = ShortcutController()
     private let audioCapture = AudioCapture()
     private let transcriber = Transcriber()
     private let textInserter = TextInserter()
@@ -31,29 +31,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         menuBar.onTryAgain = { [weak self] in self?.loadSpeechModel() }
+        shortcuts.onPress = { [weak self] in self?.startDictation() }
+        shortcuts.onRelease = { [weak self] in self?.stopDictation() }
+        shortcuts.onDiscard = { [weak self] in self?.discardDictation() }
+        shortcuts.onHint = { [weak menuBar] hint in menuBar?.setHotKeyHint(hint) }
+        // Also starts listening for the shortcut.
         refreshPermissions()
 
-        hotKey.onPress = { [weak self] in self?.startDictation() }
-        hotKey.onRelease = { [weak self] in self?.stopDictation() }
-
         loadSpeechModel()
-
-        let shortcut = HoldToTalkHotKey.Shortcut.controlOptionSpace
-        do {
-            try hotKey.register(shortcut)
-            menuBar.setHotKeyHint("Hold \(shortcut.displayName) to talk")
-            Log.hotKey.info("Registered hold-to-talk shortcut \(shortcut.displayName, privacy: .public)")
-        } catch HoldToTalkHotKey.RegistrationError.shortcutInUse {
-            menuBar.setHotKeyHint("\(shortcut.displayName) is used by another app")
-            Log.hotKey.error("Shortcut \(shortcut.displayName, privacy: .public) is already in use")
-        } catch {
-            menuBar.setHotKeyHint("Couldn't set up \(shortcut.displayName)")
-            Log.hotKey.error("Failed to register shortcut: \(String(describing: error), privacy: .public)")
-        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        hotKey.unregister()
+        shortcuts.stop()
         _ = audioCapture.stop()
     }
 
@@ -70,10 +59,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.updateIndicator()
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
                 Log.audio.error("Microphone access is denied")
-                self.updateIndicator()
-                // The key is still held, but nothing is recording, so say why.
-                await PermissionRequester.explain(.microphone)
-                self.refreshPermissions()
             } catch {
                 Log.audio.error("Couldn't start microphone capture: \(String(describing: error), privacy: .public)")
             }
@@ -86,12 +71,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var timings = DictationTimings(released: .now)
         guard let audio = audioCapture.stop() else {
             updateIndicator()
+            // Nothing was recording, so say why. Only on a real release: fn
+            // also goes down for fn-arrow, and a dialog then would take the
+            // keystroke.
+            if Permission.microphone.status == .denied {
+                Task { @MainActor in
+                    await PermissionRequester.explain(.microphone)
+                    self.refreshPermissions()
+                }
+            }
             return
         }
         timings.micStopped = .now
         // Only the length is logged, never the audio itself.
         Log.audio.info("Microphone released after \(audio.duration, format: .fixed(precision: 2), privacy: .public) s (\(audio.samples.count, privacy: .public) samples)")
         transcribe(audio, timings: timings)
+    }
+
+    /// Stops the microphone and throws the audio away, when another key was
+    /// pressed during the hold (fn-Delete, for example).
+    private func discardDictation() {
+        Log.hotKey.info("Recording discarded: another key was pressed")
+        _ = audioCapture.stop()
+        updateIndicator()
     }
 
     /// Loads the model at launch so the first dictation doesn't wait for
@@ -199,6 +201,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// time the menu opens and after a permission is asked for, so the list
     /// clears as soon as the user turns a permission on in System Settings.
     private func refreshPermissions() {
+        // Accessibility decides which shortcut can be listened for.
+        shortcuts.refresh()
         let missing = Permission.missing
         menuBar?.setMissingPermissions(missing)
         if !missing.isEmpty {

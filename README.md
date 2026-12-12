@@ -14,18 +14,29 @@ open build/Sunbaba.app
 
 A waveform icon appears in the menu bar. Its menu has a Quit item. The app has no Dock icon or window.
 
-Hold **Control-Option-Space** (⌃⌥Space) to talk, in any app. The menu bar icon turns into a red microphone while it's listening and a circled ellipsis while it's transcribing, then goes back to the waveform. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
+Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, hold **Control-Option-Space** (⌃⌥Space) instead. The menu bar icon turns into a red microphone while it's listening and a circled ellipsis while it's transcribing, then goes back to the waveform. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
 
 ### Permissions
 
 Sunbaba needs two permissions, both under System Settings > Privacy & Security:
 
 - **Microphone:** to hear you while you hold the shortcut. macOS asks the first time you dictate.
-- **Accessibility:** to paste at your cursor, because it sends Command-V to the active app. Until it's allowed, the text is left on the clipboard for you to paste.
+- **Accessibility:** to notice `fn` while you're in another app, and to paste at your cursor by sending Command-V. Until it's allowed, ⌃⌥Space is the shortcut and the text is left on the clipboard for you to paste.
 
 While either is missing, the menu lists it as an "Allow …" item. Choosing it asks macOS for the permission, or opens the right System Settings pane if it was turned down before. The item goes away once the permission is on. If you hold the shortcut while microphone access is off, a dialog explains why nothing is recording and offers to open System Settings.
 
-The shortcut itself needs no permission. It's registered with Carbon's `RegisterEventHotKey`, which doesn't need Accessibility or Input Monitoring.
+### The shortcut
+
+macOS may also act on `fn`, for example by opening the emoji picker, and Sunbaba can't block that. Set System Settings > Keyboard > "Press 🌐 key to" to **Do Nothing**.
+
+Pressing another key while holding `fn` (`fn`-Delete, `fn`-arrow) throws the recording away. Sunbaba only notices that a key was pressed; it doesn't read or log which one.
+
+Some external keyboards never send `fn`. Until there's a settings window, you can use a right-hand modifier instead (54 is Right ⌘, 61 Right ⌥, 62 Right ⌃, 60 Right ⇧), then relaunch:
+
+```sh
+defaults write com.facekunal.sunbaba shortcut.holdToTalk -dict keyCode -int 54 modifiers -int 0
+defaults delete com.facekunal.sunbaba shortcut.holdToTalk   # back to fn
+```
 
 To watch the log:
 
@@ -63,6 +74,8 @@ To try a different Whisper model, set it and relaunch (the new model downloads o
 defaults write com.facekunal.sunbaba transcription.modelVariant openai_whisper-small
 defaults delete com.facekunal.sunbaba transcription.modelVariant   # back to the recommended model
 ```
+
+Run the tests with `scripts/test.sh`. They need Swift 6 (Xcode 16 or its command line tools).
 
 To check a build end to end before calling V0 done, follow [the acceptance check](docs/acceptance-check.md).
 

@@ -18,6 +18,12 @@ let package = Package(
                 .product(name: "WhisperKit", package: "WhisperKit")
             ],
             path: "Sources/Sunbaba"
+        ),
+        // Run with scripts/test.sh.
+        .testTarget(
+            name: "SunbabaTests",
+            dependencies: ["Sunbaba"],
+            path: "Tests/SunbabaTests"
         )
     ]
 )

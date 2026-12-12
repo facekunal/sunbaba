@@ -1,26 +1,13 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// A system-wide hold-to-talk shortcut.
+/// A system-wide hold-to-talk key combination.
 ///
 /// Uses Carbon's `RegisterEventHotKey`, which reports both key-down and
 /// key-up for the shortcut while any app has focus, and needs no
 /// Accessibility or Input Monitoring permission.
 @MainActor
 final class HoldToTalkHotKey {
-    struct Shortcut {
-        let keyCode: UInt32
-        let modifiers: UInt32
-        let displayName: String
-
-        /// Default: Control-Option-Space.
-        static let controlOptionSpace = Shortcut(
-            keyCode: UInt32(kVK_Space),
-            modifiers: UInt32(controlKey | optionKey),
-            displayName: "⌃⌥Space"
-        )
-    }
-
     enum RegistrationError: Error {
         /// Another app already owns this shortcut.
         case shortcutInUse
@@ -63,7 +50,7 @@ final class HoldToTalkHotKey {
         }
 
         let registerStatus = RegisterEventHotKey(
-            shortcut.keyCode,
+            UInt32(shortcut.keyCode),
             shortcut.modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
