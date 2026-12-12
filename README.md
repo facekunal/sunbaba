@@ -86,7 +86,7 @@ A separate line times the microphone starting after the shortcut is pressed. To 
 log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'
 ```
 
-Logs record lengths and timings only, never audio or transcript text.
+Logs record lengths, timings and how much a quiet dictation was turned up, never audio or transcript text.
 
 ### Speech model
 
@@ -99,6 +99,21 @@ To try a Whisper model the Speed control doesn't offer, set it as the Auto model
 ```sh
 defaults write com.facekunal.sunbaba transcription.modelVariant openai_whisper-small
 defaults delete com.facekunal.sunbaba transcription.modelVariant   # back to the recommended model
+```
+
+### Quiet speech
+
+Whispering, or speaking far from the microphone, can come in too quietly for the speech model to make out. Before transcribing, Sunbaba measures how loud the speech in a dictation is, apart from the pauses, and if it's well below a normal speaking voice it turns the whole dictation up (by at most 30 dB) so the speech sits at a normal level. Dictations at a normal volume are left exactly as they are, and so are ones with no clear speech in them, because turning up room noise makes the model invent words. This happens in memory, after you let go of the shortcut; the log notes how much a dictation was turned up:
+
+```
+Quiet speech turned up by 21.4 dB
+```
+
+To compare with and without it:
+
+```sh
+defaults write com.facekunal.sunbaba transcription.boostQuietSpeech -bool false   # turn it off
+defaults delete com.facekunal.sunbaba transcription.boostQuietSpeech              # back on
 ```
 
 Run the tests with `scripts/test.sh`. They need Swift 6 (Xcode 16 or its command line tools).
