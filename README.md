@@ -28,7 +28,7 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 - **Top line:** whether Sunbaba is ready to dictate, and the shortcut to hold.
 - **Shortcut (hold to talk):** click it and press the new shortcut. It can be `fn`, a right-hand modifier on its own (Right ⌘, ⌥, ⌃ or ⇧), or a key with ⌘ or ⌃. A plain key is refused, and a shortcut another app already has leaves the old one working. Esc cancels, and Reset goes back to `fn`. macOS doesn't report every clash with its own shortcuts. A new shortcut works at once and is kept after a relaunch.
 - **Speed:** Faster, Auto or More accurate. This switches the speech model. Auto is the model WhisperKit recommends for this Mac; Faster and More accurate are picked from the multilingual models WhisperKit lists as supported on it. A model that isn't downloaded yet shows its size first and asks. Dictation keeps working with the current model while the new one downloads and loads; if that fails, the current model stays and **Try Again** retries. Each downloaded model is remembered, so switching back works with Wi-Fi off.
-- **Clean up speech:** Remove fillers (the default) or Off. See [Cleaning up speech](#cleaning-up-speech).
+- **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
 - **Open at login.**
 - **Permissions:** Microphone and Accessibility, with an **Allow…** button for whichever is missing. They update when you come back from System Settings.
@@ -55,7 +55,9 @@ With **Clean up speech** set to Remove fillers, Sunbaba tidies the text on this 
 - **Fillers** such as "um", "uh", "er" and "hmm" are taken out, along with the commas around them: "Can you, uh, send it?" becomes "Can you send it?".
 - **Restarts** where a word is said again after a dash or a pause are taken out: "We- we should go" and "send the... the report" become "We should go" and "send the report". Short words like "I" and "the" are also collapsed when simply doubled ("I I think").
 
-It only ever removes words, never adds or changes them. Words that can carry meaning ("like", "so", "you know") stay, as do repeats people say on purpose ("no, no", "very very", "that that"). It works in English, French, German and Spanish, going by the language Whisper detected; other languages are pasted as heard. The log records how many words were removed, never which.
+**Fillers and corrections** also drops words you take back, using Apple's on-device language model: "Let's meet at 3, no wait, 4 pm" becomes "Let's meet at 4 pm", and "Send it to John, sorry, Jane" becomes "Send it to Jane". It needs macOS 26 or later with Apple Intelligence turned on, and a build made with Xcode 26 or later; otherwise the window says why and only fillers are removed. The model is only asked when the text has a phrase like "no wait", "sorry", "I mean" or "scratch that", and it loads while you're still speaking. It answers with the numbers of words to delete, never with text of its own, and an answer that would delete more than half the words is ignored. If it takes longer than 400 ms, the text is pasted without its help (`defaults write com.facekunal.sunbaba cleanup.correctionBudgetMilliseconds 600` allows longer). A correction that swaps a word without a clear take-back ("Tuesday, actually make that Wednesday") may stay as spoken.
+
+Both levels only ever remove words, never add or change them. Words that can carry meaning ("like", "so", "you know") stay, as do repeats people say on purpose ("no, no", "very very", "that that"). It works in English, French, German and Spanish, going by the language Whisper detected; other languages are pasted as heard. The log records how many words were removed, never which.
 
 ### Permissions
 
@@ -88,7 +90,7 @@ Dictation 3 (4.21 s of audio): stop 4 ms, transcribe 812 ms, clean 1 ms, paste 9
 
 - **stop:** stopping the microphone and collecting the audio.
 - **transcribe:** speech to text, including any wait behind an earlier dictation still transcribing.
-- **clean:** taking out fillers and restarts.
+- **clean:** taking out fillers and restarts, and the correction pass when it's on.
 - **paste:** putting the text on the clipboard and sending Command-V (or only copying it, without Accessibility).
 
 A separate line times the microphone starting after the shortcut is pressed. To see only timings:

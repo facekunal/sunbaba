@@ -74,6 +74,15 @@ With **Clean up speech** on Remove fillers (the default), dictate each line into
 - [ ] With Clean up speech set to Off, "Um, can you, uh, send it today?" pastes whatever Whisper heard, fillers included if it kept them.
 - [ ] The log has a line like "Cleanup (en): removed 2 fillers and 0 repeated words", with no words from the dictation.
 
+Corrections, on macOS 26 or later with Apple Intelligence on, and **Clean up speech** set to Fillers and corrections:
+
+- [ ] The caption under Clean up speech doesn't say corrections are unavailable. (On an older Mac, or with Apple Intelligence off, it should say why, and dictation still removes fillers.)
+- [ ] "Let's meet at 3, no wait, 4 pm" pastes as "Let's meet at 4 pm".
+- [ ] "Send it to John, sorry, Jane" pastes as "Send it to Jane".
+- [ ] "What's the weather like tomorrow?" pastes as spoken, not answered.
+- [ ] The log shows "Correction pass removed … words in … ms". Note the times; if many say "gave up after", try `defaults write com.facekunal.sunbaba cleanup.correctionBudgetMilliseconds 800` and note whether corrections then work.
+- [ ] The latency line's `clean` step for a correction is about: <ms>.
+
 ## 5. Latency on a 10-second clip
 
 1. In Terminal, show only timings: `log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'`.
@@ -135,6 +144,7 @@ Model: <variant>, first download took <n> s
 - [ ] ⌃⌥Space works without Accessibility; `fn` works after allowing it, with no relaunch
 - [ ] `fn`+Delete and `fn`+arrow paste nothing
 - [ ] Speech cleanup removes fillers and restarts, leaves "you know" and "no, no", and Off pastes as heard
+- [ ] Corrections (macOS 26 with Apple Intelligence): "3, no wait, 4" works; correction pass times: <ms>, <ms>, <ms>
 - [ ] Pill shows listening with moving bars, transcribing and pasted; clicks pass through; shows over full screen; still dot with Reduce Motion
 - [ ] Window opens in front, ⌘W closes it, `fn` records while it's focused
 - [ ] New shortcut works at once and after a relaunch; a refused or taken one leaves the old one working

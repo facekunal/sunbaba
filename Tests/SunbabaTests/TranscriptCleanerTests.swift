@@ -150,3 +150,81 @@ struct TranscriptCleanerTests {
         #expect(FillerLexicon.forLanguage("zh") == nil)
     }
 }
+
+struct SelfCorrectionTests {
+    private func deleting(_ indices: Set<Int>, from text: String) -> String? {
+        TranscriptCleaner.deleting(words: indices, from: text)
+    }
+
+    // MARK: Deleting the words the model picked
+
+    @Test func takesOutTheWordsAndTheCorrectionPhrase() {
+        #expect(deleting([3, 4, 5], from: "Let's meet at 3, no wait, 4 pm.") == "Let's meet at 4 pm.")
+        #expect(deleting([3, 4], from: "Send it to John, sorry, Jane.") == "Send it to Jane.")
+    }
+
+    @Test func aFullStopInsideTheCorrectionDoesNotSplitTheSentence() {
+        #expect(deleting([2, 3, 4], from: "Call Mom tomorrow. No wait, today.") == "Call Mom today.")
+    }
+
+    @Test func correctionAtTheStartCapitalizesWhatFollows() {
+        #expect(deleting([0, 1], from: "No wait, make it Friday.") == "Make it Friday.")
+    }
+
+    @Test func nothingToDeleteReturnsTheTextAsIs() {
+        #expect(deleting([], from: "Meet at 4 pm.") == "Meet at 4 pm.")
+    }
+
+    @Test func answersThatLookWrongAreRefused() {
+        // Out of range.
+        #expect(deleting([7], from: "Meet at 4 pm.") == nil)
+        #expect(deleting([-1], from: "Meet at 4 pm.") == nil)
+        // More than half the words, or all of them.
+        #expect(deleting([0, 1, 2], from: "Meet at 4 pm.") == nil)
+        #expect(deleting([0], from: "Hello.") == nil)
+    }
+
+    @Test func halfTheWordsIsStillAllowed() {
+        #expect(deleting([0, 1], from: "Tuesday, sorry, Wednesday works.") == "Wednesday works.")
+    }
+
+    // MARK: When to ask the model
+
+    @Test func correctionPhrasesAreNoticed() {
+        let english = FillerLexicon.forLanguage("en")!
+        #expect(english.mightHoldCorrection("Let's meet at 3, no wait, 4 pm."))
+        #expect(english.mightHoldCorrection("Send it to John, I mean Jane."))
+        #expect(english.mightHoldCorrection("At 3, no, 4."))
+        #expect(english.mightHoldCorrection("Scratch that."))
+        #expect(!english.mightHoldCorrection("I like it, so I bought it."))
+        #expect(!english.mightHoldCorrection("Nobody knows."))
+    }
+
+    @Test func otherLanguagesHaveTheirOwnPhrases() {
+        #expect(FillerLexicon.forLanguage("de")!.mightHoldCorrection("Um drei, ich meine um vier."))
+        #expect(FillerLexicon.forLanguage("fr")!.mightHoldCorrection("À trois, non attends, à quatre."))
+        #expect(FillerLexicon.forLanguage("es")!.mightHoldCorrection("A las tres, perdón, a las cuatro."))
+    }
+
+    @Test func wordsAreNumberedFromOneForTheModel() {
+        #expect(SelfCorrector.numberedPrompt(for: ["meet", "at", "3,"]) == "Dictated text: 1:meet 2:at 3:3,")
+    }
+
+    // MARK: Time limit
+
+    @Test func quickWorkReturnsItsResult() async throws {
+        let value = try await Deadline.run(within: .seconds(2)) { 42 }
+        #expect(value == 42)
+    }
+
+    @Test func slowWorkGivesUpWithoutWaiting() async throws {
+        let started = ContinuousClock.now
+        let value = try await Deadline.run(within: .milliseconds(50)) { () async throws -> Int in
+            // Ignores cancellation on purpose.
+            try? await Task.sleep(for: .seconds(3))
+            return 1
+        }
+        #expect(value == nil)
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
+}

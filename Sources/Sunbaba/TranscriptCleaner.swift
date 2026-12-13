@@ -6,6 +6,9 @@ enum CleanupLevel: String, CaseIterable, Identifiable {
     case off
     /// Take out fillers ("um", "uh") and stumbles ("I- I think").
     case fillers
+    /// Fillers, plus words the speaker took back ("at 3, no wait, 4"),
+    /// using Apple's on-device model where it's available.
+    case fillersAndCorrections
 
     var id: String { rawValue }
 
@@ -13,6 +16,7 @@ enum CleanupLevel: String, CaseIterable, Identifiable {
         switch self {
         case .off: return "Off"
         case .fillers: return "Remove fillers"
+        case .fillersAndCorrections: return "Fillers and corrections"
         }
     }
 }
@@ -55,38 +59,44 @@ enum TranscriptCleaner {
     // MARK: - Fillers
 
     private static func removeFillers(_ tokens: [Token], lexicon: FillerLexicon) -> ([Token], Int) {
-        var kept: [Token] = []
-        var removed = 0
-        var capitalizeNext = false
-        var endedOnFiller = false
+        // A filler inside brackets or quotes is left alone, so they stay
+        // balanced.
+        let removed = tokens.map { $0.leading.isEmpty && lexicon.isFiller($0.core) }
+        return (delete(tokens, where: removed), removed.filter { $0 }.count)
+    }
 
-        for token in tokens {
-            // A filler inside brackets or quotes is left alone, so they
-            // stay balanced.
-            guard token.leading.isEmpty, lexicon.isFiller(token.core) else {
+    /// Deletes the tokens marked in `removed`, and mends the punctuation and
+    /// capitals around each gap.
+    private static func delete(_ tokens: [Token], where removed: [Bool]) -> [Token] {
+        var kept: [Token] = []
+        var capitalizeNext = false
+
+        for (index, token) in tokens.enumerated() {
+            guard removed[index] else {
                 var token = token
                 if capitalizeNext {
                     token.capitalizeFirstLetter()
                     capitalizeNext = false
                 }
                 kept.append(token)
-                endedOnFiller = false
                 continue
             }
 
-            removed += 1
-            endedOnFiller = true
             let startsSentence = kept.last?.endsSentence ?? true
+            let next = tokens[(index + 1)...].indices.first { !removed[$0] }.map { tokens[$0] }
+            let newSentenceFollows = next.map { $0.core.first?.isUppercase == true } ?? true
             if startsSentence {
                 // "Um, so I think" -> "So I think".
                 capitalizeNext = true
-            } else if let ender = token.sentenceEnder, var previous = kept.popLast() {
-                // "It was great, um." -> "It was great."
+            } else if let ender = token.sentenceEnder, newSentenceFollows, var previous = kept.popLast() {
+                // "It was great, um. Then" -> "It was great. Then". Not when
+                // the sentence carries on: "Call Mom tomorrow. No wait,
+                // today." -> "Call Mom today."
                 previous.trailing = previous.trailing.droppingSoftPunctuation() + ender
                 kept.append(previous)
                 capitalizeNext = true
             } else if !token.trailing.isEmpty, var previous = kept.popLast() {
-                // The filler sat between commas or dashes:
+                // The word sat between commas or dashes:
                 // "send it, uh, today" -> "send it today".
                 previous.trailing = previous.trailing.droppingSoftPunctuation()
                 kept.append(previous)
@@ -94,11 +104,32 @@ enum TranscriptCleaner {
         }
 
         // "Let's go, um" -> "Let's go".
-        if endedOnFiller, var last = kept.popLast() {
+        if removed.last == true, var last = kept.popLast() {
             last.trailing = last.trailing.droppingDanglingPunctuation()
             kept.append(last)
         }
-        return (kept, removed)
+        return kept
+    }
+
+    // MARK: - Words the speaker took back
+
+    /// The words of `text` as the correction pass numbers them, from 0.
+    static func words(of text: String) -> [String] {
+        text.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    /// Deletes the words at `indices` (counted as in `words(of:)`) and mends
+    /// the punctuation around them. Nil if the deletions look wrong: a
+    /// number out of range, more than half of the words, or all of them.
+    static func deleting(words indices: Set<Int>, from text: String) -> String? {
+        let tokens = text.split(whereSeparator: \.isWhitespace).map(Token.init)
+        guard !indices.isEmpty else { return text }
+        guard indices.allSatisfy(tokens.indices.contains),
+              indices.count * 2 <= tokens.count,
+              indices.count < tokens.count
+        else { return nil }
+        let removed = tokens.indices.map(indices.contains)
+        return delete(tokens, where: removed).map(\.text).joined(separator: " ")
     }
 
     // MARK: - Repeats
@@ -159,6 +190,23 @@ struct FillerLexicon {
     let fillers: Set<String>
     /// Short words that are never doubled on purpose, so "I I" is a stumble.
     let stutterWords: Set<String>
+    /// Phrases that often come with a self-correction, lowercased, words
+    /// separated by single spaces. Only a hint that asking the model is
+    /// worth it; the model decides.
+    let correctionCues: [String]
+
+    /// Whether `text` holds a phrase that often comes with a correction,
+    /// such as "no wait" or "I mean", or a lone ", no,".
+    func mightHoldCorrection(_ text: String) -> Bool {
+        let lowered = text.lowercased()
+        if lowered.contains(", no,") || lowered.contains(", no ") { return true }
+        let words = lowered
+            .split(whereSeparator: \.isWhitespace)
+            .map { $0.filter { $0.isLetter || $0 == "'" || $0 == "’" } }
+            .filter { !$0.isEmpty }
+        let padded = " " + words.joined(separator: " ") + " "
+        return correctionCues.contains { padded.contains(" \($0) ") }
+    }
 
     /// The list for a Whisper language code such as "en", or nil if there
     /// isn't one.
@@ -205,19 +253,35 @@ struct FillerLexicon {
     private static let lexicons: [String: FillerLexicon] = [
         "en": FillerLexicon(
             fillers: ["um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "ahh", "hm", "hmm"],
-            stutterWords: ["i", "the", "a", "an", "to", "we", "you", "and", "but", "of"]
+            stutterWords: ["i", "the", "a", "an", "to", "we", "you", "and", "but", "of"],
+            correctionCues: [
+                "no wait", "wait no", "sorry", "i mean", "actually", "scratch that",
+                "make that", "or rather", "rather", "correction", "let me rephrase", "no no",
+            ]
         ),
         "de": FillerLexicon(
             fillers: ["äh", "ähh", "ähm", "öh", "öhm", "hm", "hmm"],
-            stutterWords: ["ich", "wir", "und", "ein", "eine"]
+            stutterWords: ["ich", "wir", "und", "ein", "eine"],
+            correctionCues: [
+                "nein warte", "warte", "sorry", "ich meine", "eigentlich", "besser gesagt",
+                "korrektur", "nein nein", "quatsch",
+            ]
         ),
         "fr": FillerLexicon(
             fillers: ["euh", "euhh", "euhm", "heu", "hum"],
-            stutterWords: ["je", "on", "et", "un", "une"]
+            stutterWords: ["je", "on", "et", "un", "une"],
+            correctionCues: [
+                "non attends", "attends", "pardon", "désolé", "je veux dire", "plutôt",
+                "en fait", "enfin", "non non",
+            ]
         ),
         "es": FillerLexicon(
             fillers: ["eh", "ehh", "ehm", "em", "mmm"],
-            stutterWords: ["yo", "el", "y", "un", "una"]
+            stutterWords: ["yo", "el", "y", "un", "una"],
+            correctionCues: [
+                "no espera", "espera", "perdón", "perdona", "quiero decir", "digo",
+                "mejor dicho", "en realidad", "no no",
+            ]
         ),
     ]
 }
