@@ -74,6 +74,8 @@ final class SettingsModel: ObservableObject {
     @Published var modelStatus: ModelStatus = .loading
 
     @Published var cleanup: CleanupLevel = .fillers
+    /// Why corrections can't run on this Mac, or nil if they can.
+    @Published var correctionsNote: String?
     @Published var isPillEnabled = true
     @Published var loginItem: LoginItemState = .off
     @Published var loginItemError: String?
@@ -424,11 +426,27 @@ private struct CleanupRow: View {
                     Text(level.title).tag(level)
                 }
             }
-            if model.cleanup == .fillers {
-                Text("Takes out “um”, “uh” and restarts like “I- I” before pasting. English, French, German and Spanish.")
+            if let caption {
+                Text(caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private var caption: String? {
+        let fillers = "Takes out “um”, “uh” and restarts like “I- I” before pasting. English, French, German and Spanish."
+        switch model.cleanup {
+        case .off:
+            return nil
+        case .fillers:
+            return fillers
+        case .fillersAndCorrections:
+            if let note = model.correctionsNote {
+                return "\(note) Until then, only fillers are removed."
+            }
+            return "Also drops words you take back, as in “at 3, no wait, 4”, using Apple’s on-device model. Nothing leaves this Mac."
         }
     }
 }
