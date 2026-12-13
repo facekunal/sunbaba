@@ -436,7 +436,7 @@ private struct CleanupRow: View {
     }
 
     private var caption: String? {
-        let fillers = "Takes out “um”, “uh” and restarts like “I- I” before pasting. English, French, German and Spanish."
+        let fillers = "Takes out “um”, “uh” and restarts like “I- I”, and turns “comma” or “full stop” into the mark (English), before pasting."
         switch model.cleanup {
         case .off:
             return nil
