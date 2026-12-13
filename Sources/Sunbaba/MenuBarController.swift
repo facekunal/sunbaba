@@ -3,9 +3,9 @@ import AppKit
 /// Owns the menu bar icon and its menu: title, shortcut hint,
 /// "Open Sunbaba…" and Quit. Everything else is in the window.
 ///
-/// The icon is always the waveform and follows the menu bar's light or
-/// dark appearance. A small red dot is added while a model downloads or
-/// something needs attention.
+/// The icon is always the Sunbaba myna (a bird with voice bars at its beak)
+/// and follows the menu bar's light or dark appearance. A small red dot is
+/// added while a model downloads or something needs attention.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
@@ -24,9 +24,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         super.init()
 
         if let button = statusItem.button {
-            let image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Sunbaba")
-            image?.isTemplate = true
-            button.image = image
+            button.image = Self.menuBarImage()
             addDot(to: button)
         }
         setHealth(AppHealth())
@@ -93,12 +91,29 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         statusItem.button?.setAccessibilityLabel(label)
     }
 
+    /// The myna glyph from the app bundle: an 18 × 18 pt vector template,
+    /// so macOS draws it in the menu bar's colour. Its top-right corner is
+    /// left empty for the red dot. Falls back to the waveform symbol when
+    /// the file isn't there, for example when run with `swift run`.
+    private static func menuBarImage() -> NSImage? {
+        if let url = Bundle.main.url(forResource: "MenuBarIconTemplate", withExtension: "pdf"),
+           let image = NSImage(contentsOf: url) {
+            image.size = NSSize(width: 18, height: 18)
+            image.isTemplate = true
+            image.accessibilityDescription = "Sunbaba"
+            return image
+        }
+        let fallback = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Sunbaba")
+        fallback?.isTemplate = true
+        return fallback
+    }
+
     @objc private func openChosen(_ sender: NSMenuItem) {
         onOpenWindow?()
     }
 
     /// A red dot at the icon's top right. It sits on top of the template
-    /// image, so the waveform still follows the menu bar's appearance.
+    /// image, so the myna still follows the menu bar's appearance.
     private func addDot(to button: NSStatusBarButton) {
         dot.wantsLayer = true
         dot.layer?.backgroundColor = NSColor.systemRed.cgColor

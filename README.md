@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Resources/Brand/sunbaba-lockup-dark.svg">
+    <img src="Resources/Brand/sunbaba-lockup.svg" alt="sunbaba" width="420">
+  </picture>
+</p>
+
 # sunbaba
 Local-first voice dictation and notes for Mac
 
@@ -12,7 +19,7 @@ scripts/build-app.sh          # builds build/Sunbaba.app
 open build/Sunbaba.app
 ```
 
-A waveform icon appears in the menu bar. Its menu shows the shortcut, **Open Sunbaba…** (⌘,) and Quit. The app has no Dock icon.
+A small myna icon (a bird with voice bars at its beak) appears in the menu bar. Its menu shows the shortcut, **Open Sunbaba…** (⌘,) and Quit. The app has no Dock icon.
 
 ### The window
 
@@ -38,7 +45,7 @@ A small pill at the bottom centre of the screen the mouse is on shows how a dict
 - **Pasted:** for under a second once the text is sent to the cursor.
 - **A problem:** for example "Copied. Press ⌘V" when Accessibility is off, or "Microphone is off".
 
-It appears over full-screen apps and on every Space, never takes focus and lets clicks through, so the text still goes where your cursor was. It waits a moment before appearing, so `fn`-Delete and `fn`-arrow don't flash it. The menu bar icon stays a waveform while you dictate; macOS shows its own microphone dot. The voice level is only used to draw the bars and is never logged or stored.
+It appears over full-screen apps and on every Space, never takes focus and lets clicks through, so the text still goes where your cursor was. It waits a moment before appearing, so `fn`-Delete and `fn`-arrow don't flash it. The menu bar icon stays the same while you dictate; macOS shows its own microphone dot. The voice level is only used to draw the bars and is never logged or stored.
 
 ### Permissions
 
@@ -99,3 +106,9 @@ Run the tests with `scripts/test.sh`. They need Swift 6 (Xcode 16 or its command
 To check a build end to end before calling V0 done, follow [the acceptance check](docs/acceptance-check.md).
 
 For quick iteration you can also run `swift run`, or open `Package.swift` in Xcode. Use the `.app` from `scripts/build-app.sh` when testing anything that needs a permission (microphone, accessibility), because macOS grants those to the app bundle.
+
+## Logo
+
+The logo is the Speaking myna: an Indian myna, the bird known for repeating what people say, with voice bars coming from its beak. *Sun* means listen in Hindi and *baba* means buddy, so Sunbaba is a buddy who listens.
+
+The SVG sources are in `Resources/Brand`: the app icon (and a simpler drawing for 16 and 32 px), the 18 pt menu bar template, the README lockup and the social preview. After changing one, run `scripts/make-icons.py` (needs `python3 -m pip install cairosvg`) to rebuild `Resources/AppIcon.icns`, `Resources/MenuBarIconTemplate.pdf` and the social preview PNG, and commit them together.

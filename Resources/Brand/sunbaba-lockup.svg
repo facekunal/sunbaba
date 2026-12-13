@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="514" height="128" viewBox="0 0 514 128">
+  <title>sunbaba</title>
+  <svg x="0" y="0" width="128" height="128" viewBox="8 8 84 84"><rect x="10" y="10" width="80" height="80" rx="18" fill="#CFE8E0"/><g transform="translate(51 51) scale(1.12) translate(-50.5 -53.7)"><g stroke-linecap="round">
+    <line x1="35" y1="68" x2="35" y2="74" stroke="#F5C518" stroke-width="2.8"/>
+    <line x1="43" y1="68" x2="43" y2="74" stroke="#F5C518" stroke-width="2.8"/>
+  </g>
+  <circle cx="38" cy="55" r="15" fill="#4A3426"/>
+  <path d="M24 56 Q35 47 48 57 Q37 64 24 56 Z" fill="#6B4C38"/>
+  <ellipse cx="30" cy="58.5" rx="3.4" ry="1.8" fill="#FFF4E0"/>
+  <circle cx="49" cy="42" r="10" fill="#1F1A17"/>
+  <circle cx="52" cy="41" r="4" fill="#F5C518"/>
+  <circle cx="52.6" cy="41" r="1.6" fill="#1F1A17"/>
+  <path d="M57.5 42.5 L66 45.5 L57.5 48.5 Z" fill="#F5C518"/>
+  <g stroke="#4A3426" stroke-width="3.2" stroke-linecap="round">
+    <line x1="69.6" y1="43" x2="69.6" y2="48"/>
+    <line x1="73.6" y1="40.5" x2="73.6" y2="50.5"/>
+    <line x1="77.6" y1="42.5" x2="77.6" y2="48.5"/>
+  </g></g></svg>
+  <path transform="translate(148 -20) scale(1.2)" d="M18.93 68 A8 8 0 1 0 12 80 A8 8 0 1 1 5.07 92 M37 64 V84 A12 12 0 0 0 61 84 M61 64 V96 M78 96 V76 A12 12 0 0 1 102 76 V96 M78 64 V96 M119 44 V96 M151 80 A16 16 0 0 1 119 80 A16 16 0 0 1 151 80 M200 64 V96 M200 80 A16 16 0 0 1 168 80 A16 16 0 0 1 200 80 M217 44 V96 M249 80 A16 16 0 0 1 217 80 A16 16 0 0 1 249 80 M298 64 V96 M298 80 A16 16 0 0 1 266 80 A16 16 0 0 1 298 80" fill="none" stroke="#1F1A17" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
