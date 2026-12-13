@@ -15,6 +15,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Sunbaba" "$APP/Contents/MacOS/Sunbaba"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+# App icon and menu bar glyph. Both are built from the SVGs in
+# Resources/Brand by scripts/make-icons.py and checked in.
+cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$ROOT/Resources/MenuBarIconTemplate.pdf" "$APP/Contents/Resources/MenuBarIconTemplate.pdf"
 
 # Ad-hoc signature so macOS can track permissions (microphone,
 # accessibility) for the app bundle during development.

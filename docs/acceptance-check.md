@@ -38,8 +38,8 @@ The build is signed ad hoc, so macOS can treat each rebuild as a new app. If pas
 
 ## 3. First launch
 
-1. `open build/Sunbaba.app`.
-2. The menu bar icon should be a waveform with a small red dot, and "Open Sunbaba…" in its menu should have a warning icon (permissions are missing). Choose it: the window comes to the front and shows "Downloading speech model…" with a rising percentage, then "Loading speech model…". Note how long the download took (the log line "Model downloaded in … s").
+1. `open build/Sunbaba.app`. In Finder, `build/Sunbaba.app` should show the myna app icon (a bird on a mint rounded square), not the generic app icon. If Finder still shows the old one, run `touch build/Sunbaba.app`.
+2. The menu bar icon should be the myna (a small bird with voice bars) with a small red dot just above the bars, not covering them, and "Open Sunbaba…" in its menu should have a warning icon (permissions are missing). Choose it: the window comes to the front and shows "Downloading speech model…" with a rising percentage, then "Loading speech model…". Note how long the download took (the log line "Model downloaded in … s").
 3. The window's Permissions should show Microphone and Accessibility with Allow… buttons. Click Allow… for Microphone only and allow it in macOS's prompt. The row should say Allowed.
 4. Click Keyboard Settings… in the window and set "Press 🌐 key to" to "Do Nothing".
 5. Without Accessibility, the menu should say "Hold ⌃⌥Space to talk (fn needs Accessibility)", and holding ⌃⌥Space should record. If it says the shortcut is used by another app, note which app and stop here.
@@ -55,7 +55,7 @@ In each app, click into a text field, copy something to the clipboard first (any
 - [ ] **Chat app** (Slack, Messages or similar): the sentence appears in the message box and is not sent.
 - [ ] After each one, ⌘V pastes the word you copied before, so the clipboard was put back.
 - [ ] `fn`+Delete and `fn`+an arrow key paste nothing.
-- [ ] While holding the shortcut the pill at the bottom of the screen shows a red dot with bars that move with your voice, then "Transcribing", then "Pasted" for under a second. The menu bar icon stays a waveform.
+- [ ] While holding the shortcut the pill at the bottom of the screen shows a red dot with bars that move with your voice, then "Transcribing", then "Pasted" for under a second. The menu bar icon stays the myna.
 - [ ] Clicking where the pill is, while it shows, clicks the window behind it, and the text still pastes into the app that had focus.
 - [ ] With an app in full screen (green button), the pill appears over it.
 - [ ] Quickly pressing `fn`-Delete doesn't flash the pill.
@@ -127,6 +127,7 @@ Model: <variant>, first download took <n> s
 - [ ] Window opens in front, ⌘W closes it, `fn` records while it's focused
 - [ ] New shortcut works at once and after a relaunch; a refused or taken one leaves the old one working
 - [ ] Speed change shows progress, dictation works meanwhile, switching back works with Wi-Fi off. Models: Faster <variant>, Auto <variant>, More accurate <variant>
+- [ ] Myna app icon in Finder and System Settings; myna menu bar icon in light and dark mode, red dot clear of the voice bars
 - [ ] Red dot and menu icon for a download and a missing permission, gone afterwards
 - [ ] Permission rows update after System Settings; Open at login survives a restart
 - [ ] 10-second clip totals: <ms>, <ms>, <ms> (target about 1000 ms)
