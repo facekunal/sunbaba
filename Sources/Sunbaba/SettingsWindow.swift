@@ -73,6 +73,7 @@ final class SettingsModel: ObservableObject {
     @Published var pendingDownload: PendingDownload?
     @Published var modelStatus: ModelStatus = .loading
 
+    @Published var cleanup: CleanupLevel = .fillers
     @Published var isPillEnabled = true
     @Published var loginItem: LoginItemState = .off
     @Published var loginItemError: String?
@@ -86,6 +87,7 @@ final class SettingsModel: ObservableObject {
     var onChooseSpeed: ((Speed) -> Void)?
     var onConfirmDownload: ((Speed) -> Void)?
     var onTryAgain: (() -> Void)?
+    var onChooseCleanup: ((CleanupLevel) -> Void)?
     var onSetPillEnabled: ((Bool) -> Void)?
     var onSetOpenAtLogin: ((Bool) -> Void)?
     var onOpenLoginItems: (() -> Void)?
@@ -319,6 +321,7 @@ private struct DictationSection: View {
             }
             SpeedRow(model: model)
             ModelStatusRow(model: model)
+            CleanupRow(model: model)
         }
     }
 }
@@ -405,6 +408,28 @@ private struct SpeedRow: View {
               let variant = choice.variant
         else { return nil }
         return "Uses \(variant)"
+    }
+}
+
+private struct CleanupRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Clean up speech", selection: Binding(
+                get: { model.cleanup },
+                set: { model.onChooseCleanup?($0) }
+            )) {
+                ForEach(CleanupLevel.allCases) { level in
+                    Text(level.title).tag(level)
+                }
+            }
+            if model.cleanup == .fillers {
+                Text("Takes out “um”, “uh” and restarts like “I- I” before pasting. English, French, German and Spanish.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
