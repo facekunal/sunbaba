@@ -29,6 +29,7 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 - **Shortcut (hold to talk):** click it and press the new shortcut. It can be `fn`, a right-hand modifier on its own (Right ⌘, ⌥, ⌃ or ⇧), or a key with ⌘ or ⌃. A plain key is refused, and a shortcut another app already has leaves the old one working. Esc cancels, and Reset goes back to `fn`. macOS doesn't report every clash with its own shortcuts. A new shortcut works at once and is kept after a relaunch.
 - **Speed:** Faster, Auto or More accurate. This switches the speech model. Auto is the model WhisperKit recommends for this Mac; Faster and More accurate are picked from the multilingual models WhisperKit lists as supported on it. A model that isn't downloaded yet shows its size first and asks. Dictation keeps working with the current model while the new one downloads and loads; if that fails, the current model stays and **Try Again** retries. Each downloaded model is remembered, so switching back works with Wi-Fi off.
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
+- **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
 - **Open at login.**
 - **Permissions:** Microphone and Accessibility, with an **Allow…** button for whichever is missing. They update when you come back from System Settings.
@@ -59,6 +60,12 @@ With **Clean up speech** set to Remove fillers, Sunbaba tidies the text on this 
 **Fillers and corrections** also drops words you take back, using Apple's on-device language model: "Let's meet at 3, no wait, 4 pm" becomes "Let's meet at 4 pm", and "Send it to John, sorry, Jane" becomes "Send it to Jane". It needs macOS 26 or later with Apple Intelligence turned on, and a build made with Xcode 26 or later; otherwise the window says why and only fillers are removed. The model is only asked when the text has a phrase like "no wait", "sorry", "I mean" or "scratch that", and it loads while you're still speaking. It answers with the numbers of words to delete, never with text of its own, and an answer that would delete more than half the words is ignored. If it takes longer than 400 ms, the text is pasted without its help (`defaults write com.facekunal.sunbaba cleanup.correctionBudgetMilliseconds 600` allows longer). A correction that swaps a word without a clear take-back ("Tuesday, actually make that Wednesday") may stay as spoken.
 
 Apart from spoken punctuation, both levels only ever remove words, never add or change them. Words that can carry meaning ("like", "so", "you know") stay, as do repeats people say on purpose ("no, no", "very very", "that that"). It works in English, French, German and Spanish, going by the language Whisper detected; other languages are pasted as heard. The log records how many words were removed and how many spoken commands became punctuation, never which.
+
+### Personal dictionary
+
+Under **Dictionary** in the window, **Edit Words…** keeps a list of words and phrases written the way you want them pasted, such as `git`, `GitHub`, `iPhone` or a colleague's name. After everything else, just before pasting, Sunbaba writes each one exactly as listed, whatever case Whisper heard: with `git` listed, "Git fetch origin" is pasted as "git fetch origin", even at the start of a sentence. It only changes whole words, so `git` leaves "digit", "GitHub", "git-flow" and "github.com" alone; a longer entry wins over a shorter one inside it (`Node.js` over `Node`); and a plural or possessive after an entry stays ("PRs", "Kunal's"). Each word has a switch to turn it off without removing it. It applies whatever Clean up speech is set to.
+
+It fixes how a word is written, not words Whisper mishears: "Cooper Netties" won't become Kubernetes. The list is kept in `~/Library/Application Support/Sunbaba/Dictionary.json` on this Mac, and the log records only how many words were changed, never which.
 
 ### Permissions
 

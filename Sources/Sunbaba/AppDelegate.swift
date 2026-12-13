@@ -13,6 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = SettingsModel()
     private lazy var settingsWindow = SettingsWindowController(model: settings)
     private let recorder = ShortcutRecorderController()
+    private let dictionaryStore = PersonalDictionaryStore()
+    private var dictionary = PersonalDictionary()
+    private var dictionaryCorrector = DictionaryCorrector(words: [])
+    /// The dictionary file is there but couldn't be read, so it's neither
+    /// used nor saved over.
+    private var isDictionaryLocked = false
 
     /// Numbers of the dictations recorded but not yet pasted. More than one
     /// can be in flight if the key is pressed again while the last is
@@ -52,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pill.level = { [weak self] in self?.audioCapture.voiceLevel ?? 0 }
         pill.isEnabled = preferences.isPillEnabled
 
+        loadDictionary()
         connectSettings()
 
         // Accessibility sends no change notification, so check again
@@ -161,7 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 timings.transcribed = .now
                 // Only lengths are logged, never the text.
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(transcript.text.count, privacy: .public) characters")
-                let text = await self.cleanUp(transcript)
+                let cleaned = await self.cleanUp(transcript)
+                let text = self.applyDictionary(cleaned)
                 timings.cleaned = .now
                 if !text.isEmpty {
                     timings.placed = await self.insert(text, dictation: number)
@@ -210,6 +218,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Log.transcription.info("Correction pass unavailable: \(reason, privacy: .public)")
         }
         return text
+    }
+
+    /// Writes the words in the personal dictionary the way the user writes
+    /// them. Runs last, whatever Clean up speech is set to, so the user's
+    /// form is what's pasted.
+    private func applyDictionary(_ text: String) -> String {
+        guard !dictionaryCorrector.isEmpty, !text.isEmpty else { return text }
+        let result = dictionaryCorrector.apply(text)
+        // Only the count is logged, never the words.
+        Log.transcription.info("Dictionary changed \(result.replaced, privacy: .public) words or phrases")
+        return result.text
+    }
+
+    // MARK: - Personal dictionary
+
+    private func loadDictionary() {
+        do {
+            dictionary = try dictionaryStore.load()
+            isDictionaryLocked = false
+            settings.dictionaryError = nil
+        } catch {
+            Log.transcription.error("Couldn't read the personal dictionary: \(String(describing: error), privacy: .public)")
+            isDictionaryLocked = true
+            settings.dictionaryError = "Couldn’t read your dictionary file, so it isn’t used. It’s left as it was, in ~/Library/Application Support/Sunbaba/Dictionary.json."
+        }
+        dictionaryChanged()
+    }
+
+    /// Makes `change` to the dictionary and saves it. Returns why it
+    /// wasn't made, or nil.
+    private func editDictionary(_ change: (inout PersonalDictionary) throws -> Void) -> String? {
+        guard !isDictionaryLocked else { return settings.dictionaryError }
+        var edited = dictionary
+        do {
+            try change(&edited)
+        } catch let error as PersonalDictionary.EditError {
+            return error.message
+        } catch {
+            return error.localizedDescription
+        }
+        guard edited != dictionary else { return nil }
+        dictionary = edited
+        do {
+            try dictionaryStore.save(edited)
+            settings.dictionaryError = nil
+        } catch {
+            Log.transcription.error("Couldn't save the personal dictionary: \(String(describing: error), privacy: .public)")
+            settings.dictionaryError = "Couldn’t save your dictionary, so this change lasts only until Sunbaba quits: \(error.localizedDescription)"
+        }
+        dictionaryChanged()
+        return nil
+    }
+
+    private func dictionaryChanged() {
+        dictionaryCorrector = DictionaryCorrector(words: isDictionaryLocked ? [] : dictionary.enabledWords)
+        settings.dictionaryEntries = dictionary.entries
+        settings.isDictionaryLocked = isDictionaryLocked
     }
 
     /// Removes a dictation from the ones in flight. Called as soon as its
@@ -473,6 +538,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await PermissionRequester.request(permission)
                 self?.refreshPermissions()
             }
+        }
+        settings.onAddWord = { [weak self] word in
+            self?.editDictionary { _ = try $0.add(word) }
+        }
+        settings.onRenameWord = { [weak self] id, word in
+            self?.editDictionary { try $0.rename(id, to: word) }
+        }
+        settings.onSetWordEnabled = { [weak self] id, isEnabled in
+            _ = self?.editDictionary { $0.setEnabled(id, isEnabled) }
+        }
+        settings.onRemoveWord = { [weak self] id in
+            _ = self?.editDictionary { $0.remove(id) }
         }
         settings.onOpenKeyboardSettings = {
             if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {

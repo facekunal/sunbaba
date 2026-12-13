@@ -88,6 +88,20 @@ Corrections, on macOS 26 or later with Apple Intelligence on, and **Clean up spe
 - [ ] The log shows "Correction pass removed … words in … ms". Note the times; if many say "gave up after", try `defaults write com.facekunal.sunbaba cleanup.correctionBudgetMilliseconds 800` and note whether corrections then work.
 - [ ] The latency line's `clean` step for a correction is about: <ms>.
 
+## 4c. Personal dictionary
+
+Open the window, click **Edit Words…** under Dictionary, and add `git`, `GitHub`, `macOS` and `Kunal` (or a name of your own that Whisper capitalises differently).
+
+- [ ] Adding `github` after `GitHub` says it's already there. Adding a blank line or only punctuation is refused.
+- [ ] Dictate "Git fetch origin then push to GitHub": it pastes as "git fetch origin then push to GitHub".
+- [ ] Dictate "My digit is on macOS": "digit" is unchanged and "macOS" has your casing.
+- [ ] Switch `git` off: "Git fetch origin" pastes with Whisper's "Git" again. Switch it back on.
+- [ ] Rename `Kunal` to `KUNAL` in the list, press Return, and dictate the name: it pastes in capitals. Rename it back.
+- [ ] With Clean up speech set to Off, `git` still applies.
+- [ ] Quit and reopen Sunbaba: the words and their switches are still there, in `~/Library/Application Support/Sunbaba/Dictionary.json`.
+- [ ] The log shows "Dictionary changed … words or phrases", with no words from the dictation or the list.
+- [ ] Delete a word with its trash button; search finds words whatever their case.
+
 ## 5. Latency on a 10-second clip
 
 1. In Terminal, show only timings: `log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'`.

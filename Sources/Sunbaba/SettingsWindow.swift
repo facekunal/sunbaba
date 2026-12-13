@@ -80,6 +80,13 @@ final class SettingsModel: ObservableObject {
     @Published var loginItem: LoginItemState = .off
     @Published var loginItemError: String?
 
+    /// The personal dictionary, in list order.
+    @Published var dictionaryEntries: [DictionaryEntry] = []
+    /// Why the dictionary can't be read or saved, or nil.
+    @Published var dictionaryError: String?
+    /// The dictionary file couldn't be read, so it can't be edited here.
+    @Published var isDictionaryLocked = false
+
     @Published var microphone: Permission.Status = .notDetermined
     @Published var accessibility: Permission.Status = .denied
 
@@ -95,6 +102,11 @@ final class SettingsModel: ObservableObject {
     var onOpenLoginItems: (() -> Void)?
     var onAllow: ((Permission) -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
+    /// Each returns why the change wasn't made, or nil if it was.
+    var onAddWord: ((String) -> String?)?
+    var onRenameWord: ((UUID, String) -> String?)?
+    var onSetWordEnabled: ((UUID, Bool) -> Void)?
+    var onRemoveWord: ((UUID) -> Void)?
 
     /// A model is downloading or loading, so speed can't change yet.
     var isModelBusy: Bool {
@@ -260,6 +272,7 @@ struct SettingsView: View {
                 StatusHeader(model: model)
             }
             DictationSection(model: model)
+            DictionarySection(model: model)
             GeneralSection(model: model)
             PermissionsSection(model: model)
         }
@@ -448,6 +461,171 @@ private struct CleanupRow: View {
             }
             return "Also drops words you take back, as in “at 3, no wait, 4”, using Apple’s on-device model. Nothing leaves this Mac."
         }
+    }
+}
+
+private struct DictionarySection: View {
+    @ObservedObject var model: SettingsModel
+    @State private var isEditing = false
+
+    var body: some View {
+        Section("Dictionary") {
+            LabeledContent {
+                Button("Edit Words…") { isEditing = true }
+                    .disabled(model.isDictionaryLocked)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Personal dictionary")
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let error = model.dictionaryError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .sheet(isPresented: $isEditing) {
+            DictionaryEditor(model: model)
+        }
+    }
+
+    private var summary: String {
+        let total = model.dictionaryEntries.count
+        guard total > 0 else {
+            return "Words and names pasted the way you write them, like git, GitHub or iPhone."
+        }
+        let on = model.dictionaryEntries.filter(\.isEnabled).count
+        let words = total == 1 ? "1 word" : "\(total) words"
+        return on == total ? "\(words), pasted the way you write them." : "\(words), \(on) switched on."
+    }
+}
+
+/// The sheet for adding, changing, switching off and removing words.
+private struct DictionaryEditor: View {
+    @ObservedObject var model: SettingsModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var newWord = ""
+    @State private var addError: String?
+    @State private var search = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Personal dictionary")
+                .font(.headline)
+            Text("Sunbaba pastes these exactly as written here, whatever case it heard: with “git” listed, “Git fetch origin” is pasted as “git fetch origin”. Only whole words change, so “git” leaves “digit” and “GitHub” alone. The list stays on this Mac.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                TextField("Add a word or phrase", text: $newWord)
+                    .onSubmit(add)
+                Button("Add", action: add)
+                    .disabled(DictionaryCorrector.normalizedForm(newWord).isEmpty)
+            }
+            if let addError {
+                Text(addError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if !model.dictionaryEntries.isEmpty {
+                TextField("Search", text: $search)
+            }
+            List {
+                ForEach(visibleEntries) { entry in
+                    DictionaryRow(entry: entry, model: model)
+                }
+            }
+            .overlay {
+                if visibleEntries.isEmpty {
+                    Text(model.dictionaryEntries.isEmpty ? "No words yet" : "No matches")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460, height: 540)
+    }
+
+    private var visibleEntries: [DictionaryEntry] {
+        PersonalDictionary(entries: model.dictionaryEntries).entries(matching: search)
+    }
+
+    private func add() {
+        guard !DictionaryCorrector.normalizedForm(newWord).isEmpty else { return }
+        if let message = model.onAddWord?(newWord) {
+            addError = message
+        } else {
+            addError = nil
+            newWord = ""
+        }
+    }
+}
+
+private struct DictionaryRow: View {
+    let entry: DictionaryEntry
+    @ObservedObject var model: SettingsModel
+    @State private var text: String
+    @State private var error: String?
+    @FocusState private var isFocused: Bool
+
+    init(entry: DictionaryEntry, model: SettingsModel) {
+        self.entry = entry
+        self.model = model
+        _text = State(initialValue: entry.text)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Toggle("Use", isOn: Binding(
+                    get: { entry.isEnabled },
+                    set: { model.onSetWordEnabled?(entry.id, $0) }
+                ))
+                .labelsHidden()
+                .help(entry.isEnabled ? "Switch off" : "Switch on")
+                TextField("Word or phrase", text: $text)
+                    .textFieldStyle(.plain)
+                    .focused($isFocused)
+                    .onSubmit(commit)
+                    .foregroundStyle(entry.isEnabled ? Color.primary : Color.secondary)
+                Button {
+                    model.onRemoveWord?(entry.id)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("Remove")
+            }
+            if let error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .onChange(of: isFocused) { _, focused in
+            if !focused { commit() }
+        }
+        .onChange(of: entry.text) { _, saved in
+            text = saved
+        }
+    }
+
+    private func commit() {
+        guard text != entry.text else {
+            error = nil
+            return
+        }
+        error = model.onRenameWord?(entry.id, text)
     }
 }
 
