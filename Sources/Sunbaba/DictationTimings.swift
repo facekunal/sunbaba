@@ -17,6 +17,8 @@ struct DictationTimings {
     /// When transcription returned. Includes any wait behind an earlier
     /// dictation that was still transcribing.
     var transcribed: Instant?
+    /// When fillers had been taken out of the text.
+    var cleaned: Instant?
     /// When the text was placed: Command-V sent, or copied to the
     /// clipboard if pasting isn't allowed.
     var placed: Instant?
@@ -29,12 +31,12 @@ struct DictationTimings {
     }
 
     /// One line, for example
-    /// "stop 4 ms, transcribe 812 ms, paste 9 ms, total 825 ms".
+    /// "stop 4 ms, transcribe 812 ms, clean 1 ms, paste 9 ms, total 826 ms".
     /// Steps that didn't happen (no speech, or a failure) are left out.
     var summary: String {
         var parts: [String] = []
         var previous = released
-        for (name, instant) in [("stop", micStopped), ("transcribe", transcribed), ("paste", placed)] {
+        for (name, instant) in [("stop", micStopped), ("transcribe", transcribed), ("clean", cleaned), ("paste", placed)] {
             guard let instant else { break }
             parts.append("\(name) \(Self.milliseconds(instant - previous)) ms")
             previous = instant

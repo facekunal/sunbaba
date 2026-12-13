@@ -182,6 +182,7 @@ struct ModelFolderStore {
 struct Preferences {
     static let speedKey = "transcription.speed"
     static let pillKey = "indicator.enabled"
+    static let cleanupKey = "cleanup.level"
 
     var defaults: UserDefaults = .standard
 
@@ -195,5 +196,11 @@ struct Preferences {
     var isPillEnabled: Bool {
         get { defaults.object(forKey: Self.pillKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.pillKey) }
+    }
+
+    /// Removing fillers if nothing (or nothing readable) is saved.
+    var cleanup: CleanupLevel {
+        get { defaults.string(forKey: Self.cleanupKey).flatMap(CleanupLevel.init(rawValue:)) ?? .fillers }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.cleanupKey) }
     }
 }

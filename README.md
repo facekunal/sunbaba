@@ -28,6 +28,7 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 - **Top line:** whether Sunbaba is ready to dictate, and the shortcut to hold.
 - **Shortcut (hold to talk):** click it and press the new shortcut. It can be `fn`, a right-hand modifier on its own (Right ⌘, ⌥, ⌃ or ⇧), or a key with ⌘ or ⌃. A plain key is refused, and a shortcut another app already has leaves the old one working. Esc cancels, and Reset goes back to `fn`. macOS doesn't report every clash with its own shortcuts. A new shortcut works at once and is kept after a relaunch.
 - **Speed:** Faster, Auto or More accurate. This switches the speech model. Auto is the model WhisperKit recommends for this Mac; Faster and More accurate are picked from the multilingual models WhisperKit lists as supported on it. A model that isn't downloaded yet shows its size first and asks. Dictation keeps working with the current model while the new one downloads and loads; if that fails, the current model stays and **Try Again** retries. Each downloaded model is remembered, so switching back works with Wi-Fi off.
+- **Clean up speech:** Remove fillers (the default) or Off. See [Cleaning up speech](#cleaning-up-speech).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
 - **Open at login.**
 - **Permissions:** Microphone and Accessibility, with an **Allow…** button for whichever is missing. They update when you come back from System Settings.
@@ -46,6 +47,15 @@ A small pill at the bottom centre of the screen the mouse is on shows how a dict
 - **A problem:** for example "Copied. Press ⌘V" when Accessibility is off, or "Microphone is off".
 
 It appears over full-screen apps and on every Space, never takes focus and lets clicks through, so the text still goes where your cursor was. It waits a moment before appearing, so `fn`-Delete and `fn`-arrow don't flash it. The menu bar icon stays the same while you dictate; macOS shows its own microphone dot. The voice level is only used to draw the bars and is never logged or stored.
+
+### Cleaning up speech
+
+With **Clean up speech** set to Remove fillers, Sunbaba tidies the text on this Mac before pasting it:
+
+- **Fillers** such as "um", "uh", "er" and "hmm" are taken out, along with the commas around them: "Can you, uh, send it?" becomes "Can you send it?".
+- **Restarts** where a word is said again after a dash or a pause are taken out: "We- we should go" and "send the... the report" become "We should go" and "send the report". Short words like "I" and "the" are also collapsed when simply doubled ("I I think").
+
+It only ever removes words, never adds or changes them. Words that can carry meaning ("like", "so", "you know") stay, as do repeats people say on purpose ("no, no", "very very", "that that"). It works in English, French, German and Spanish, going by the language Whisper detected; other languages are pasted as heard. The log records how many words were removed, never which.
 
 ### Permissions
 
@@ -73,11 +83,12 @@ log stream --predicate 'subsystem == "com.facekunal.sunbaba"'
 Each dictation logs one timing line under the `latency` category, from releasing the shortcut to the text arriving:
 
 ```
-Dictation 3 (4.21 s of audio): stop 4 ms, transcribe 812 ms, paste 9 ms, total 825 ms
+Dictation 3 (4.21 s of audio): stop 4 ms, transcribe 812 ms, clean 1 ms, paste 9 ms, total 826 ms
 ```
 
 - **stop:** stopping the microphone and collecting the audio.
 - **transcribe:** speech to text, including any wait behind an earlier dictation still transcribing.
+- **clean:** taking out fillers and restarts.
 - **paste:** putting the text on the clipboard and sending Command-V (or only copying it, without Accessibility).
 
 A separate line times the microphone starting after the shortcut is pressed. To see only timings:

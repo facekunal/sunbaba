@@ -33,6 +33,15 @@ actor Transcriber {
         static let boostQuietSpeech = "transcription.boostQuietSpeech"
     }
 
+    /// What was said, and the language Whisper heard it in.
+    struct Transcript: Sendable, Equatable {
+        let text: String
+        /// Whisper's language code, such as "en". Nil when nothing was said.
+        let language: String?
+
+        static let empty = Transcript(text: "", language: nil)
+    }
+
     /// Clips shorter than this are treated as accidental taps.
     static let minimumDuration: TimeInterval = 0.3
 
@@ -109,10 +118,10 @@ actor Transcriber {
         }
     }
 
-    /// Transcribes in-memory audio. Returns an empty string for silence or
-    /// clips too short to be speech.
-    func transcribe(_ audio: CapturedAudio) async throws -> String {
-        guard audio.duration >= Self.minimumDuration else { return "" }
+    /// Transcribes in-memory audio. Returns empty text for silence or clips
+    /// too short to be speech.
+    func transcribe(_ audio: CapturedAudio) async throws -> Transcript {
+        guard audio.duration >= Self.minimumDuration else { return .empty }
         let whisperKit: WhisperKit
         if let current = self.whisperKit {
             whisperKit = current
@@ -136,7 +145,10 @@ actor Transcriber {
         )
         let samples = boostIfQuiet(audio.samples)
         let results = try await whisperKit.transcribe(audioArray: samples, decodeOptions: options)
-        return Self.clean(results.map(\.text).joined(separator: " "))
+        let text = Self.clean(results.map(\.text).joined(separator: " "))
+        // Long clips come back in pieces; the first one's language stands
+        // for the whole clip.
+        return Transcript(text: text, language: text.isEmpty ? nil : results.first?.language)
     }
 
     /// Turns up a dictation that came in very quietly, such as a whisper,
