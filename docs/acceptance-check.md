@@ -63,11 +63,36 @@ In each app, click into a text field, copy something to the clipboard first (any
 - [ ] With System Settings > Accessibility > Display > Reduce motion on, the pill shows a still red dot without bars.
 - [ ] The log line "Microphone started … ms after the shortcut was pressed" is about the same as before this change.
 
+## 4b. Speech cleanup
+
+With **Clean up speech** on Remove fillers (the default), dictate each line into a text field and compare what's pasted:
+
+- [ ] "Um, can you, uh, send it today?" pastes as "Can you send it today?" (Whisper sometimes drops the fillers itself; that's fine).
+- [ ] "We- we should go" (say "we", stop, then start again) pastes without the first "we".
+- [ ] "I like it, you know, so I bought it" pastes unchanged.
+- [ ] "No, no, that's fine" keeps both "no"s.
+- [ ] With Clean up speech set to Off, "Um, can you, uh, send it today?" pastes whatever Whisper heard, fillers included if it kept them.
+- [ ] "Hello comma how are you question mark" pastes as "Hello, how are you?".
+- [ ] "See you soon full stop" pastes as "See you soon.".
+- [ ] "He said quote I'm late unquote" pastes as `He said "I'm late"`.
+- [ ] "Dear Sam comma new line thanks" pastes "Dear Sam," and "thanks" on the next line.
+- [ ] "Can you get a quote for the roof" and "the trial period ends Friday" paste as spoken.
+- [ ] The log has a line like "Cleanup (en): removed 2 fillers and 0 repeated words, turned 1 spoken commands into punctuation", with no words from the dictation.
+
+Corrections, on macOS 26 or later with Apple Intelligence on, and **Clean up speech** set to Fillers and corrections:
+
+- [ ] The caption under Clean up speech doesn't say corrections are unavailable. (On an older Mac, or with Apple Intelligence off, it should say why, and dictation still removes fillers.)
+- [ ] "Let's meet at 3, no wait, 4 pm" pastes as "Let's meet at 4 pm".
+- [ ] "Send it to John, sorry, Jane" pastes as "Send it to Jane".
+- [ ] "What's the weather like tomorrow?" pastes as spoken, not answered.
+- [ ] The log shows "Correction pass removed … words in … ms". Note the times; if many say "gave up after", try `defaults write com.facekunal.sunbaba cleanup.correctionBudgetMilliseconds 800` and note whether corrections then work.
+- [ ] The latency line's `clean` step for a correction is about: <ms>.
+
 ## 5. Latency on a 10-second clip
 
 1. In Terminal, show only timings: `log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'`.
 2. In any text field, hold the shortcut and speak for about 10 seconds, then let go. Do this three times.
-3. Each dictation logs a line like `Dictation 3 (10.12 s of audio): stop 4 ms, transcribe 812 ms, paste 9 ms, total 825 ms`. The target is a total of about 1000 ms or less.
+3. Each dictation logs a line like `Dictation 3 (10.12 s of audio): stop 4 ms, transcribe 812 ms, clean 1 ms, paste 9 ms, total 826 ms`. The target is a total of about 1000 ms or less.
 4. Record the test Mac: chip and memory (Apple menu > About This Mac), the macOS version, and the model in use (the log line "Using downloaded model …" at launch, or "Downloading model …" on first run).
 
 If the total is well over 1 second, the transcribe step is almost always the cause. A smaller model can be tried with `defaults write com.facekunal.sunbaba transcription.modelVariant openai_whisper-small`, then relaunch (it downloads once).
@@ -123,6 +148,8 @@ Model: <variant>, first download took <n> s
 - [ ] `fn` works with Input Monitoring off
 - [ ] ⌃⌥Space works without Accessibility; `fn` works after allowing it, with no relaunch
 - [ ] `fn`+Delete and `fn`+arrow paste nothing
+- [ ] Speech cleanup removes fillers and restarts, leaves "you know" and "no, no", and Off pastes as heard
+- [ ] Corrections (macOS 26 with Apple Intelligence): "3, no wait, 4" works; correction pass times: <ms>, <ms>, <ms>
 - [ ] Pill shows listening with moving bars, transcribing and pasted; clicks pass through; shows over full screen; still dot with Reduce Motion
 - [ ] Window opens in front, ⌘W closes it, `fn` records while it's focused
 - [ ] New shortcut works at once and after a relaunch; a refused or taken one leaves the old one working

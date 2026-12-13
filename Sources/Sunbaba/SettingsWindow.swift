@@ -73,6 +73,9 @@ final class SettingsModel: ObservableObject {
     @Published var pendingDownload: PendingDownload?
     @Published var modelStatus: ModelStatus = .loading
 
+    @Published var cleanup: CleanupLevel = .fillers
+    /// Why corrections can't run on this Mac, or nil if they can.
+    @Published var correctionsNote: String?
     @Published var isPillEnabled = true
     @Published var loginItem: LoginItemState = .off
     @Published var loginItemError: String?
@@ -86,6 +89,7 @@ final class SettingsModel: ObservableObject {
     var onChooseSpeed: ((Speed) -> Void)?
     var onConfirmDownload: ((Speed) -> Void)?
     var onTryAgain: (() -> Void)?
+    var onChooseCleanup: ((CleanupLevel) -> Void)?
     var onSetPillEnabled: ((Bool) -> Void)?
     var onSetOpenAtLogin: ((Bool) -> Void)?
     var onOpenLoginItems: (() -> Void)?
@@ -319,6 +323,7 @@ private struct DictationSection: View {
             }
             SpeedRow(model: model)
             ModelStatusRow(model: model)
+            CleanupRow(model: model)
         }
     }
 }
@@ -405,6 +410,44 @@ private struct SpeedRow: View {
               let variant = choice.variant
         else { return nil }
         return "Uses \(variant)"
+    }
+}
+
+private struct CleanupRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Clean up speech", selection: Binding(
+                get: { model.cleanup },
+                set: { model.onChooseCleanup?($0) }
+            )) {
+                ForEach(CleanupLevel.allCases) { level in
+                    Text(level.title).tag(level)
+                }
+            }
+            if let caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var caption: String? {
+        let fillers = "Takes out “um”, “uh” and restarts like “I- I”, and turns “comma” or “full stop” into the mark (English), before pasting."
+        switch model.cleanup {
+        case .off:
+            return nil
+        case .fillers:
+            return fillers
+        case .fillersAndCorrections:
+            if let note = model.correctionsNote {
+                return "\(note) Until then, only fillers are removed."
+            }
+            return "Also drops words you take back, as in “at 3, no wait, 4”, using Apple’s on-device model. Nothing leaves this Mac."
+        }
     }
 }
 

@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let shortcuts = ShortcutController()
     private let audioCapture = AudioCapture()
     private let transcriber = Transcriber()
+    private let corrector = SelfCorrector()
     private let textInserter = TextInserter()
     private let pill = PillController()
     private let preferences = Preferences()
@@ -96,6 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let elapsed = DictationTimings.milliseconds(ContinuousClock.now - pressed)
                     Log.latency.info("Microphone started \(elapsed, privacy: .public) ms after the shortcut was pressed")
                 }
+                if self.preferences.cleanup == .fillersAndCorrections {
+                    // Load the language model while the user speaks.
+                    let corrector = self.corrector
+                    Task { await corrector.prewarm() }
+                }
                 self.updateIndicator()
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
                 Log.audio.error("Microphone access is denied")
@@ -151,10 +157,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Log.latency.info("Dictation \(timings.number, privacy: .public) (\(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio): \(timings.summary, privacy: .public)")
             }
             do {
-                let text = try await self.transcriber.transcribe(audio)
+                let transcript = try await self.transcriber.transcribe(audio)
                 timings.transcribed = .now
                 // Only lengths are logged, never the text.
-                Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(text.count, privacy: .public) characters")
+                Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(transcript.text.count, privacy: .public) characters")
+                let text = await self.cleanUp(transcript)
+                timings.cleaned = .now
                 if !text.isEmpty {
                     timings.placed = await self.insert(text, dictation: number)
                 }
@@ -167,6 +175,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // `audio` goes out of scope here; it was never written to disk.
         }
+    }
+
+    /// Takes fillers and stumbles out, turns spoken punctuation ("comma")
+    /// into marks, and drops words the speaker took back, as far as the
+    /// window's setting asks.
+    private func cleanUp(_ transcript: Transcriber.Transcript) async -> String {
+        let level = preferences.cleanup
+        guard level != .off else { return transcript.text }
+        let cleaned = TranscriptCleaner.clean(transcript.text, language: transcript.language)
+        // Fillers come out first, so "um, comma" leaves just the comma.
+        let punctuated = SpokenPunctuation.apply(cleaned.text, language: transcript.language)
+        // Only counts, times and the language are logged, never the words.
+        Log.transcription.info("Cleanup (\(transcript.language ?? "no language", privacy: .public)): removed \(cleaned.removedFillers, privacy: .public) fillers and \(cleaned.removedRepeats, privacy: .public) repeated words, turned \(punctuated.replaced, privacy: .public) spoken commands into punctuation")
+        let text = punctuated.text
+        guard level == .fillersAndCorrections, !text.isEmpty else { return text }
+
+        let started = ContinuousClock.now
+        let outcome = await corrector.correct(text, language: transcript.language)
+        let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
+        switch outcome {
+        case .corrected(let corrected, let dropped):
+            Log.transcription.info("Correction pass removed \(dropped, privacy: .public) words in \(elapsed, privacy: .public) ms")
+            return corrected
+        case .nothingToCorrect:
+            Log.transcription.info("Correction pass found nothing to remove in \(elapsed, privacy: .public) ms")
+        case .skipped:
+            break
+        case .timedOut:
+            Log.transcription.info("Correction pass gave up after \(elapsed, privacy: .public) ms; pasting without it")
+        case .rejected:
+            Log.transcription.info("Correction pass answer ignored: it would have removed too much")
+        case .unavailable(let reason):
+            Log.transcription.info("Correction pass unavailable: \(reason, privacy: .public)")
+        }
+        return text
     }
 
     /// Removes a dictation from the ones in flight. Called as soon as its
@@ -381,11 +424,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Window
 
     private func connectSettings() {
-        settingsWindow.onBecomeKey = { [weak self] in self?.refreshPermissions() }
+        settingsWindow.onBecomeKey = { [weak self] in
+            self?.refreshPermissions()
+            self?.settings.correctionsNote = SelfCorrector.unavailableReason
+        }
         settingsWindow.onClose = { [weak self] in self?.cancelRecordingShortcut() }
         recorder.onFinish = { [weak self] outcome in self?.finishRecordingShortcut(outcome) }
 
         settings.isPillEnabled = preferences.isPillEnabled
+        settings.cleanup = preferences.cleanup
+        settings.correctionsNote = SelfCorrector.unavailableReason
         settings.onRecordShortcut = { [weak self] in self?.startRecordingShortcut() }
         settings.onCancelRecording = { [weak self] in self?.cancelRecordingShortcut() }
         settings.onResetShortcut = { [weak self] in
@@ -397,6 +445,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.onChooseSpeed = { [weak self] speed in self?.chooseSpeed(speed, confirmed: false) }
         settings.onConfirmDownload = { [weak self] speed in self?.chooseSpeed(speed, confirmed: true) }
         settings.onTryAgain = { [weak self] in self?.tryAgain() }
+        settings.onChooseCleanup = { [weak self] level in
+            guard let self else { return }
+            self.preferences.cleanup = level
+            self.settings.cleanup = level
+        }
         settings.onSetPillEnabled = { [weak self] enabled in
             guard let self else { return }
             self.preferences.isPillEnabled = enabled
