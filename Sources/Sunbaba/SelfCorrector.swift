@@ -81,7 +81,7 @@ actor SelfCorrector {
             return "Apple Intelligence isn't available right now, which corrections need."
         }
         #else
-        return "This build of Sunbaba was made without corrections. It needs Xcode 26 or later."
+        return "This build of Sunbaba was made without corrections. It needs Xcode 26 or its command line tools."
         #endif
     }
 
@@ -128,10 +128,10 @@ actor SelfCorrector {
             numbers = try await Deadline.run(within: Self.budget) {
                 let response = try await session.respond(
                     to: prompt,
-                    generating: CorrectionPlan.self,
+                    schema: try Self.planSchema(),
                     options: GenerationOptions(sampling: .greedy)
                 )
-                return response.content.wordsToDelete
+                return try response.content.value([Int].self, forProperty: "wordsToDelete")
             }
         } catch {
             // Only the error's kind is logged, never the text.
@@ -156,18 +156,24 @@ actor SelfCorrector {
     private static func makeSession() -> LanguageModelSession {
         LanguageModelSession(instructions: instructions)
     }
+
+    /// The model's whole answer: which words to delete. Built without the
+    /// `@Generable` macro, whose compiler plugin the Command Line Tools
+    /// don't ship.
+    @available(macOS 26, *)
+    private static func planSchema() throws -> GenerationSchema {
+        let numbers = DynamicGenerationSchema(arrayOf: DynamicGenerationSchema(type: Int.self))
+        let plan = DynamicGenerationSchema(name: "CorrectionPlan", properties: [
+            DynamicGenerationSchema.Property(
+                name: "wordsToDelete",
+                description: "The numbers of the words to delete, in order. Empty if the speaker made no correction.",
+                schema: numbers
+            )
+        ])
+        return try GenerationSchema(root: plan, dependencies: [])
+    }
     #endif
 }
-
-#if canImport(FoundationModels)
-/// The model's whole answer: which words to delete.
-@available(macOS 26, *)
-@Generable
-struct CorrectionPlan {
-    @Guide(description: "The numbers of the words to delete, in order. Empty if the speaker made no correction.")
-    var wordsToDelete: [Int]
-}
-#endif
 
 /// Runs work with a time limit, without waiting for work that ignores
 /// cancellation.
