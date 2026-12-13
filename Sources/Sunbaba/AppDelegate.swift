@@ -177,18 +177,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Takes fillers and stumbles out, and words the speaker took back, as
-    /// far as the window's setting asks.
+    /// Takes fillers and stumbles out, turns spoken punctuation ("comma")
+    /// into marks, and drops words the speaker took back, as far as the
+    /// window's setting asks.
     private func cleanUp(_ transcript: Transcriber.Transcript) async -> String {
         let level = preferences.cleanup
         guard level != .off else { return transcript.text }
-        let result = TranscriptCleaner.clean(transcript.text, language: transcript.language)
+        let cleaned = TranscriptCleaner.clean(transcript.text, language: transcript.language)
+        // Fillers come out first, so "um, comma" leaves just the comma.
+        let punctuated = SpokenPunctuation.apply(cleaned.text, language: transcript.language)
         // Only counts, times and the language are logged, never the words.
-        Log.transcription.info("Cleanup (\(transcript.language ?? "no language", privacy: .public)): removed \(result.removedFillers, privacy: .public) fillers and \(result.removedRepeats, privacy: .public) repeated words")
-        guard level == .fillersAndCorrections, !result.text.isEmpty else { return result.text }
+        Log.transcription.info("Cleanup (\(transcript.language ?? "no language", privacy: .public)): removed \(cleaned.removedFillers, privacy: .public) fillers and \(cleaned.removedRepeats, privacy: .public) repeated words, turned \(punctuated.replaced, privacy: .public) spoken commands into punctuation")
+        let text = punctuated.text
+        guard level == .fillersAndCorrections, !text.isEmpty else { return text }
 
         let started = ContinuousClock.now
-        let outcome = await corrector.correct(result.text, language: transcript.language)
+        let outcome = await corrector.correct(text, language: transcript.language)
         let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
         switch outcome {
         case .corrected(let corrected, let dropped):
@@ -205,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .unavailable(let reason):
             Log.transcription.info("Correction pass unavailable: \(reason, privacy: .public)")
         }
-        return result.text
+        return text
     }
 
     /// Removes a dictation from the ones in flight. Called as soon as its

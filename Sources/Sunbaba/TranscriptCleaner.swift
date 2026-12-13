@@ -44,7 +44,7 @@ enum TranscriptCleaner {
         let unchanged = Result(text: text, removedFillers: 0, removedRepeats: 0)
         guard let lexicon = FillerLexicon.forLanguage(language) else { return unchanged }
 
-        let tokens = text.split(whereSeparator: \.isWhitespace).map(Token.init)
+        let tokens = text.split(whereSeparator: \.isWhitespace).map(TranscriptToken.init)
         let (withoutFillers, removedFillers) = removeFillers(tokens, lexicon: lexicon)
         let (result, removedRepeats) = removeRepeats(withoutFillers, lexicon: lexicon)
 
@@ -58,7 +58,7 @@ enum TranscriptCleaner {
 
     // MARK: - Fillers
 
-    private static func removeFillers(_ tokens: [Token], lexicon: FillerLexicon) -> ([Token], Int) {
+    private static func removeFillers(_ tokens: [TranscriptToken], lexicon: FillerLexicon) -> ([TranscriptToken], Int) {
         // A filler inside brackets or quotes is left alone, so they stay
         // balanced.
         let removed = tokens.map { $0.leading.isEmpty && lexicon.isFiller($0.core) }
@@ -67,8 +67,8 @@ enum TranscriptCleaner {
 
     /// Deletes the tokens marked in `removed`, and mends the punctuation and
     /// capitals around each gap.
-    private static func delete(_ tokens: [Token], where removed: [Bool]) -> [Token] {
-        var kept: [Token] = []
+    private static func delete(_ tokens: [TranscriptToken], where removed: [Bool]) -> [TranscriptToken] {
+        var kept: [TranscriptToken] = []
         var capitalizeNext = false
 
         for (index, token) in tokens.enumerated() {
@@ -122,7 +122,7 @@ enum TranscriptCleaner {
     /// the punctuation around them. Nil if the deletions look wrong: a
     /// number out of range, more than half of the words, or all of them.
     static func deleting(words indices: Set<Int>, from text: String) -> String? {
-        let tokens = text.split(whereSeparator: \.isWhitespace).map(Token.init)
+        let tokens = text.split(whereSeparator: \.isWhitespace).map(TranscriptToken.init)
         guard !indices.isEmpty else { return text }
         guard indices.allSatisfy(tokens.indices.contains),
               indices.count * 2 <= tokens.count,
@@ -134,8 +134,8 @@ enum TranscriptCleaner {
 
     // MARK: - Repeats
 
-    private static func removeRepeats(_ tokens: [Token], lexicon: FillerLexicon) -> ([Token], Int) {
-        var result: [Token] = []
+    private static func removeRepeats(_ tokens: [TranscriptToken], lexicon: FillerLexicon) -> ([TranscriptToken], Int) {
+        var result: [TranscriptToken] = []
         var removed = 0
 
         for token in tokens {
@@ -161,7 +161,7 @@ enum TranscriptCleaner {
     }
 
     /// Whether `first` is a false start that `second` repeats.
-    private static func isStumble(_ first: Token, then second: Token, lexicon: FillerLexicon) -> Bool {
+    private static func isStumble(_ first: TranscriptToken, then second: TranscriptToken, lexicon: FillerLexicon) -> Bool {
         guard second.leading.isEmpty,
               !first.core.isEmpty,
               first.core.allSatisfy(\.isLetter),
@@ -290,7 +290,7 @@ struct FillerLexicon {
 
 /// One whitespace-separated piece of a transcript: a word with any
 /// punctuation stuck to its front and back.
-private struct Token {
+struct TranscriptToken {
     var leading: String
     var core: String
     var trailing: String
@@ -329,11 +329,11 @@ private struct Token {
     }
 }
 
-private extension Character {
+extension Character {
     var isWordCharacter: Bool { isLetter || isNumber }
 }
 
-private extension String {
+extension String {
     /// Drops commas, dashes, colons, semicolons and ellipses from the end.
     func droppingSoftPunctuation() -> String {
         var result = self

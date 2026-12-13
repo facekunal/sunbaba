@@ -72,7 +72,12 @@ With **Clean up speech** on Remove fillers (the default), dictate each line into
 - [ ] "I like it, you know, so I bought it" pastes unchanged.
 - [ ] "No, no, that's fine" keeps both "no"s.
 - [ ] With Clean up speech set to Off, "Um, can you, uh, send it today?" pastes whatever Whisper heard, fillers included if it kept them.
-- [ ] The log has a line like "Cleanup (en): removed 2 fillers and 0 repeated words", with no words from the dictation.
+- [ ] "Hello comma how are you question mark" pastes as "Hello, how are you?".
+- [ ] "See you soon full stop" pastes as "See you soon.".
+- [ ] "He said quote I'm late unquote" pastes as `He said "I'm late"`.
+- [ ] "Dear Sam comma new line thanks" pastes "Dear Sam," and "thanks" on the next line.
+- [ ] "Can you get a quote for the roof" and "the trial period ends Friday" paste as spoken.
+- [ ] The log has a line like "Cleanup (en): removed 2 fillers and 0 repeated words, turned 1 spoken commands into punctuation", with no words from the dictation.
 
 Corrections, on macOS 26 or later with Apple Intelligence on, and **Clean up speech** set to Fillers and corrections:
 
