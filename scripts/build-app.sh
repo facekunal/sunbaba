@@ -16,6 +16,12 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/Sunbaba" "$APP/Contents/MacOS/Sunbaba"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 
+# Build number = commit count, set on the bundle's copy only. Falls back to 1
+# without git history (e.g. a source zip). CFBundleShortVersionString is
+# edited by hand in Resources/Info.plist.
+BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
+
 # Ad-hoc signature so macOS can track permissions (microphone,
 # accessibility) for the app bundle during development.
 codesign --force --sign - "$APP"
