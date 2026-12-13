@@ -29,6 +29,8 @@ actor Transcriber {
     private enum DefaultsKey {
         /// Optional override of the Auto model, for comparing models.
         static let variantOverride = "transcription.modelVariant"
+        /// Set to false to turn off boosting quiet speech, for comparing.
+        static let boostQuietSpeech = "transcription.boostQuietSpeech"
     }
 
     /// Clips shorter than this are treated as accidental taps.
@@ -42,6 +44,7 @@ actor Transcriber {
     /// Set while `loading` is still downloading.
     private var downloadingVariant: String?
     private let folders = ModelFolderStore()
+    private let booster = QuietSpeechBooster()
 
     /// Where models and tokenizers are kept.
     static var modelsDirectory: URL {
@@ -131,8 +134,23 @@ actor Transcriber {
             withoutTimestamps: true,
             chunkingStrategy: .vad // only matters for clips over 30 seconds
         )
-        let results = try await whisperKit.transcribe(audioArray: audio.samples, decodeOptions: options)
+        let samples = boostIfQuiet(audio.samples)
+        let results = try await whisperKit.transcribe(audioArray: samples, decodeOptions: options)
         return Self.clean(results.map(\.text).joined(separator: " "))
+    }
+
+    /// Turns up a dictation that came in very quietly, such as a whisper,
+    /// so the model can hear it. Loud enough audio is returned as it is.
+    private func boostIfQuiet(_ samples: [Float]) -> [Float] {
+        if UserDefaults.standard.object(forKey: DefaultsKey.boostQuietSpeech) as? Bool == false {
+            return samples
+        }
+        let result = booster.boost(samples)
+        if result.gain > 1 {
+            // Only the gain is logged, never the audio.
+            Log.audio.info("Quiet speech turned up by \(result.gainDecibels, format: .fixed(precision: 1), privacy: .public) dB")
+        }
+        return result.samples
     }
 
     private func load(variant: String, onPhase: (@Sendable (LoadPhase) -> Void)?) async throws -> WhisperKit {
