@@ -86,6 +86,9 @@ final class SettingsModel: ObservableObject {
     @Published var dictionaryError: String?
     /// The dictionary file couldn't be read, so it can't be edited here.
     @Published var isDictionaryLocked = false
+    @Published var fixesNearMisses = false
+    @Published var asksAboutSoundAlikes = false
+    @Published var givesWhisperHints = false
 
     @Published var microphone: Permission.Status = .notDetermined
     @Published var accessibility: Permission.Status = .denied
@@ -107,6 +110,9 @@ final class SettingsModel: ObservableObject {
     var onRenameWord: ((UUID, String) -> String?)?
     var onSetWordEnabled: ((UUID, Bool) -> Void)?
     var onRemoveWord: ((UUID) -> Void)?
+    var onSetFixesNearMisses: ((Bool) -> Void)?
+    var onSetAsksAboutSoundAlikes: ((Bool) -> Void)?
+    var onSetGivesWhisperHints: ((Bool) -> Void)?
 
     /// A model is downloading or loading, so speed can't change yet.
     var isModelBusy: Bool {
@@ -472,7 +478,6 @@ private struct DictionarySection: View {
         Section("Dictionary") {
             LabeledContent {
                 Button("Edit Words…") { isEditing = true }
-                    .disabled(model.isDictionaryLocked)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Personal dictionary")
@@ -488,7 +493,27 @@ private struct DictionarySection: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            DictionaryOption(
+                title: "Fix near misses",
+                caption: "Also fixes words spelt almost like one of yours, such as “Kunel” for Kunal or “get hub” for GitHub. Real words and words under four letters are left alone.",
+                isOn: model.fixesNearMisses,
+                set: model.onSetFixesNearMisses
+            )
+            DictionaryOption(
+                title: "Ask Apple’s model about sound-alikes",
+                caption: model.correctionsNote.map { "\($0) Until then, this is skipped." }
+                    ?? "Words that sound like one of yours but aren’t spelt like it, such as “Cooper Netties” for Kubernetes, are checked by Apple’s on-device model, which only picks from your words. Adds up to 400 ms when there’s one.",
+                isOn: model.asksAboutSoundAlikes,
+                set: model.onSetAsksAboutSoundAlikes
+            )
+            DictionaryOption(
+                title: "Give your words to Whisper",
+                caption: "Whisper reads your words before each dictation, so it’s more likely to hear them. Not measured yet: it may slow transcription, or put your words into very short or silent clips.",
+                isOn: model.givesWhisperHints,
+                set: model.onSetGivesWhisperHints
+            )
         }
+        .disabled(model.isDictionaryLocked)
         .sheet(isPresented: $isEditing) {
             DictionaryEditor(model: model)
         }
@@ -502,6 +527,24 @@ private struct DictionarySection: View {
         let on = model.dictionaryEntries.filter(\.isEnabled).count
         let words = total == 1 ? "1 word" : "\(total) words"
         return on == total ? "\(words), pasted the way you write them." : "\(words), \(on) switched on."
+    }
+}
+
+/// A switch for one way the dictionary is used, with what it does.
+private struct DictionaryOption: View {
+    let title: String
+    let caption: String
+    let isOn: Bool
+    let set: ((Bool) -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(title, isOn: Binding(get: { isOn }, set: { set?($0) }))
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

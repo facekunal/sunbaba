@@ -102,6 +102,15 @@ Open the window, click **Edit Words…** under Dictionary, and add `git`, `GitHu
 - [ ] The log shows "Dictionary changed … words or phrases", with no words from the dictation or the list.
 - [ ] Delete a word with its trash button; search finds words whatever their case.
 
+Add `Kubernetes` and `Sunbaba` to the list. The three switches under it start off.
+
+- [ ] With all three off, "Ask Kunel about it" pastes as heard.
+- [ ] Turn on **Fix near misses**. "Ask Kunel about it" pastes as "Ask Kunal about it", and "push to get hub" as "push to GitHub". "Take a rest" and "that was slick" stay as they are, even with `Rust` and `Slack` added. The log shows "Dictionary fixed … near misses of … found".
+- [ ] Turn on **Ask Apple's model about sound-alikes** (macOS 26 with Apple Intelligence). Dictate "deploy it on Cooper Netties" (or however Whisper mishears Kubernetes for you): it pastes "Kubernetes". "I need to take a rest" still pastes "rest" with `Rust` listed. The log shows "Sound-alike check picked … of … in … ms". Note the times; they should stay under about 400 ms. On a Mac without Apple Intelligence, the switch's caption says why and dictation still works.
+- [ ] Turn on **Give your words to Whisper**. Each dictation logs "Prompted Whisper with … tokens of dictionary words". Dictate a sentence with a hard word from your list a few times, with the switch on and off, and note whether it's heard right more often.
+- [ ] With Whisper hints on, tap the shortcut without speaking, and record two seconds of silence: no dictionary words should be pasted. Note how often they are, if at all.
+- [ ] With Whisper hints on, run section 5's 10-second latency check and compare the transcribe step with hints off.
+
 ## 5. Latency on a 10-second clip
 
 1. In Terminal, show only timings: `log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'`.

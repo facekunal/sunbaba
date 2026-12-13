@@ -46,6 +46,10 @@ actor Transcriber {
     static let minimumDuration: TimeInterval = 0.3
 
     private var whisperKit: WhisperKit?
+    /// Dictionary words to give Whisper as a prompt; empty for none.
+    private var promptWords: [String] = []
+    /// The prompt's tokens, worked out once per model and word list.
+    private var cachedPrompt: (model: ObjectIdentifier, words: [String], tokens: [Int])?
     /// The variant `whisperKit` was loaded from.
     private(set) var loadedVariant: String?
     /// A model being downloaded or loaded, to swap in once it's ready.
@@ -83,6 +87,12 @@ actor Transcriber {
     }
 
     var isReady: Bool { whisperKit != nil }
+
+    /// Sets the dictionary words Whisper reads before each dictation, to
+    /// make it more likely to hear them. Empty turns the prompt off.
+    func setPromptWords(_ words: [String]) {
+        promptWords = words
+    }
 
     /// Downloads `variant` if needed and loads it, reporting progress to
     /// `onPhase`, then makes it the model used for transcribing. Until
@@ -135,7 +145,7 @@ actor Transcriber {
             throw TranscriberError.notReady
         }
 
-        let options = DecodingOptions(
+        var options = DecodingOptions(
             verbose: false,
             task: .transcribe,
             language: nil, // detect, so mixed and non-English speech works
@@ -143,12 +153,33 @@ actor Transcriber {
             withoutTimestamps: true,
             chunkingStrategy: .vad // only matters for clips over 30 seconds
         )
+        if let tokens = promptTokens(for: whisperKit) {
+            options.promptTokens = tokens
+            // Only the count is logged, never the words.
+            Log.transcription.info("Prompted Whisper with \(tokens.count, privacy: .public) tokens of dictionary words")
+        }
         let samples = boostIfQuiet(audio.samples)
         let results = try await whisperKit.transcribe(audioArray: samples, decodeOptions: options)
         let text = Self.clean(results.map(\.text).joined(separator: " "))
         // Long clips come back in pieces; the first one's language stands
         // for the whole clip.
         return Transcript(text: text, language: text.isEmpty ? nil : results.first?.language)
+    }
+
+    /// The dictionary words as prompt tokens for `whisperKit`'s tokenizer,
+    /// or nil for no prompt.
+    private func promptTokens(for whisperKit: WhisperKit) -> [Int]? {
+        guard !promptWords.isEmpty, let tokenizer = whisperKit.tokenizer else { return nil }
+        let model = ObjectIdentifier(whisperKit)
+        if let cached = cachedPrompt, cached.model == model, cached.words == promptWords {
+            return cached.tokens.isEmpty ? nil : cached.tokens
+        }
+        let special = tokenizer.specialTokens.specialTokenBegin
+        // Whisper's prompts start with a space, like a word mid-sentence.
+        let encode = { (text: String) in tokenizer.encode(text: " " + text).filter { $0 < special } }
+        let tokens = WhisperPrompt.line(for: promptWords) { encode($0).count }.map(encode) ?? []
+        cachedPrompt = (model, promptWords, tokens)
+        return tokens.isEmpty ? nil : tokens
     }
 
     /// Turns up a dictation that came in very quietly, such as a whisper,

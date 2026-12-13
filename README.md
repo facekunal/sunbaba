@@ -65,7 +65,13 @@ Apart from spoken punctuation, both levels only ever remove words, never add or 
 
 Under **Dictionary** in the window, **Edit Words…** keeps a list of words and phrases written the way you want them pasted, such as `git`, `GitHub`, `iPhone` or a colleague's name. After everything else, just before pasting, Sunbaba writes each one exactly as listed, whatever case Whisper heard: with `git` listed, "Git fetch origin" is pasted as "git fetch origin", even at the start of a sentence. It only changes whole words, so `git` leaves "digit", "GitHub", "git-flow" and "github.com" alone; a longer entry wins over a shorter one inside it (`Node.js` over `Node`); and a plural or possessive after an entry stays ("PRs", "Kunal's"). Each word has a switch to turn it off without removing it. It applies whatever Clean up speech is set to.
 
-It fixes how a word is written, not words Whisper mishears: "Cooper Netties" won't become Kubernetes. The list is kept in `~/Library/Application Support/Sunbaba/Dictionary.json` on this Mac, and the log records only how many words were changed, never which.
+On its own, that fixes how a word is written, not words Whisper mishears. Three switches under the list go further. Each starts off:
+
+- **Fix near misses** also changes words spelt almost like an entry and sounding like it: "Kunel" becomes Kunal, and "get hub" or "Sun Baba" said as separate words become GitHub and Sunbaba. Only one letter may differ (two for entries of nine letters or more, none for four-letter ones). A single heard word that macOS's spelling dictionary knows, such as "rest" or "slick", is never changed this way, and entries under four letters (`git`, `PR`) are left out, since too many ordinary words sound like them.
+- **Ask Apple's model about sound-alikes** shows Apple's on-device model the words that sound like an entry but are spelt further off, such as "Cooper Netties" for Kubernetes or "rest" for Rust, and lets it pick which ones you meant. It answers with numbers from that list only and never writes text. It needs the same macOS 26 and Apple Intelligence as Fillers and corrections, is only asked when there's such a word, and gives up after 400 ms, pasting the text without it.
+- **Give your words to Whisper** passes your words, as one line such as "Sunbaba, Kubernetes, GitHub.", to Whisper as a prompt before each dictation, so it's more likely to hear and spell them right. Words past about 100 tokens are left out, starting from the bottom of the list. This hasn't been measured yet: it may slow transcription a little, and Whisper can sometimes write prompt words into a very short or silent clip.
+
+The list is kept in `~/Library/Application Support/Sunbaba/Dictionary.json` on this Mac, and the log records only how many words were changed or checked, never which.
 
 ### Permissions
 
