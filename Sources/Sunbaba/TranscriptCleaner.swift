@@ -44,13 +44,13 @@ enum TranscriptCleaner {
         let unchanged = Result(text: text, removedFillers: 0, removedRepeats: 0)
         guard let lexicon = FillerLexicon.forLanguage(language) else { return unchanged }
 
-        let tokens = text.split(whereSeparator: \.isWhitespace).map(TranscriptToken.init)
+        let tokens = SpacedTokens(text)
         let (withoutFillers, removedFillers) = removeFillers(tokens, lexicon: lexicon)
         let (result, removedRepeats) = removeRepeats(withoutFillers, lexicon: lexicon)
 
         guard removedFillers + removedRepeats > 0 else { return unchanged }
         return Result(
-            text: result.map(\.text).joined(separator: " "),
+            text: result.text,
             removedFillers: removedFillers,
             removedRepeats: removedRepeats
         )
@@ -58,17 +58,24 @@ enum TranscriptCleaner {
 
     // MARK: - Fillers
 
-    private static func removeFillers(_ tokens: [TranscriptToken], lexicon: FillerLexicon) -> ([TranscriptToken], Int) {
+    private static func removeFillers(_ tokens: SpacedTokens, lexicon: FillerLexicon) -> (SpacedTokens, Int) {
         // A filler inside brackets or quotes is left alone, so they stay
-        // balanced.
-        let removed = tokens.map { $0.leading.isEmpty && lexicon.isFiller($0.core) }
+        // balanced. One written in capitals is an abbreviation: "the ER".
+        let removed = tokens.tokens.map {
+            $0.leading.isEmpty && !$0.isAllCapitals && lexicon.isFiller($0.core)
+        }
         return (delete(tokens, where: removed), removed.filter { $0 }.count)
     }
 
-    /// Deletes the tokens marked in `removed`, and mends the punctuation and
-    /// capitals around each gap.
-    private static func delete(_ tokens: [TranscriptToken], where removed: [Bool]) -> [TranscriptToken] {
+    /// Deletes the tokens marked in `removed`, and mends the punctuation,
+    /// capitals and line breaks around each gap.
+    private static func delete(_ text: SpacedTokens, where removed: [Bool]) -> SpacedTokens {
+        let tokens = text.tokens
         var kept: [TranscriptToken] = []
+        var separators: [String] = []
+        // The space or line break before the words taken out since the last
+        // word kept, so a line break the speaker asked for survives.
+        var removedSpace: String?
         var capitalizeNext = false
 
         for (index, token) in tokens.enumerated() {
@@ -78,16 +85,34 @@ enum TranscriptCleaner {
                     token.capitalizeFirstLetter()
                     capitalizeNext = false
                 }
+                if kept.isEmpty {
+                    separators.append(text.separators[0])
+                } else {
+                    separators.append(text.separators[index].keepingLineBreaks(of: removedSpace))
+                }
+                removedSpace = nil
                 kept.append(token)
                 continue
             }
+            removedSpace = text.separators[index].keepingLineBreaks(of: removedSpace)
 
             let startsSentence = kept.last?.endsSentence ?? true
-            let next = tokens[(index + 1)...].indices.first { !removed[$0] }.map { tokens[$0] }
-            let newSentenceFollows = next.map { $0.core.first?.isUppercase == true } ?? true
+            // Only a capital straight after a full stop that's taken out
+            // starts a new sentence: "great, um. Then". In "tomorrow. No
+            // wait, Tuesday." the sentence carries on, and the capital is
+            // a name's.
+            let nextIndex = ((index + 1)..<tokens.count).first { !removed[$0] }
+            let newSentenceFollows = nextIndex.map {
+                tokens[$0 - 1].endsSentence && tokens[$0].core.first?.isUppercase == true
+            } ?? true
+            // Punctuation before a line break belongs to that line: "Dear
+            // Sam," stays as it is when the next line starts with "um".
+            let afterLineBreak = removedSpace?.contains(where: \.isNewline) == true
             if startsSentence {
                 // "Um, so I think" -> "So I think".
                 capitalizeNext = true
+            } else if afterLineBreak {
+                continue
             } else if let ender = token.sentenceEnder, newSentenceFollows, var previous = kept.popLast() {
                 // "It was great, um. Then" -> "It was great. Then". Not when
                 // the sentence carries on: "Call Mom tomorrow. No wait,
@@ -104,11 +129,13 @@ enum TranscriptCleaner {
         }
 
         // "Let's go, um" -> "Let's go".
-        if removed.last == true, var last = kept.popLast() {
+        let endsAfterLineBreak = removedSpace?.contains(where: \.isNewline) == true
+        if removed.last == true, !endsAfterLineBreak, var last = kept.popLast() {
             last.trailing = last.trailing.droppingDanglingPunctuation()
             kept.append(last)
         }
-        return kept
+        let tail = kept.isEmpty ? "" : text.tail.keepingLineBreaks(of: removedSpace)
+        return SpacedTokens(tokens: kept, separators: separators, tail: tail)
     }
 
     // MARK: - Words the speaker took back
@@ -122,24 +149,27 @@ enum TranscriptCleaner {
     /// the punctuation around them. Nil if the deletions look wrong: a
     /// number out of range, more than half of the words, or all of them.
     static func deleting(words indices: Set<Int>, from text: String) -> String? {
-        let tokens = text.split(whereSeparator: \.isWhitespace).map(TranscriptToken.init)
+        let spaced = SpacedTokens(text)
+        let tokens = spaced.tokens
         guard !indices.isEmpty else { return text }
         guard indices.allSatisfy(tokens.indices.contains),
               indices.count * 2 <= tokens.count,
               indices.count < tokens.count
         else { return nil }
         let removed = tokens.indices.map(indices.contains)
-        return delete(tokens, where: removed).map(\.text).joined(separator: " ")
+        return delete(spaced, where: removed).text
     }
 
     // MARK: - Repeats
 
-    private static func removeRepeats(_ tokens: [TranscriptToken], lexicon: FillerLexicon) -> ([TranscriptToken], Int) {
+    private static func removeRepeats(_ text: SpacedTokens, lexicon: FillerLexicon) -> (SpacedTokens, Int) {
         var result: [TranscriptToken] = []
+        var separators: [String] = []
         var removed = 0
 
-        for token in tokens {
+        for (token, separator) in zip(text.tokens, text.separators) {
             var token = token
+            var separator = separator
             // "I-I think" -> "I think".
             if token.leading.isEmpty, let single = lexicon.collapsedHyphenStutter(token.core) {
                 token.core = single
@@ -153,11 +183,15 @@ enum TranscriptCleaner {
                     token.capitalizeFirstLetter()
                 }
                 token.leading = previous.leading + token.leading
+                // The word takes the false start's place, and any line
+                // break between them.
+                separator = separators.removeLast().keepingLineBreaks(of: separator)
                 removed += 1
             }
             result.append(token)
+            separators.append(separator)
         }
-        return (result, removed)
+        return (SpacedTokens(tokens: result, separators: separators, tail: text.tail), removed)
     }
 
     /// Whether `first` is a false start that `second` repeats.
@@ -288,6 +322,55 @@ struct FillerLexicon {
 
 // MARK: - Tokens
 
+/// A transcript split into tokens, with the whitespace between them kept so
+/// that line breaks survive the cleanup.
+struct SpacedTokens {
+    var tokens: [TranscriptToken]
+    /// The whitespace before each token. The first is whatever the text
+    /// starts with.
+    var separators: [String]
+    /// The whitespace after the last token, such as a line break said at
+    /// the end.
+    var tail: String
+
+    var text: String {
+        zip(separators, tokens).map { pair in pair.0 + pair.1.text }.joined() + tail
+    }
+
+    init(tokens: [TranscriptToken], separators: [String], tail: String) {
+        self.tokens = tokens
+        self.separators = separators
+        self.tail = tail
+    }
+
+    /// Splits `text` on whitespace, as `TranscriptCleaner.words(of:)` does.
+    init(_ text: String) {
+        var tokens: [TranscriptToken] = []
+        var separators: [String] = []
+        var space = ""
+        var word = ""
+        for character in text {
+            if character.isWhitespace {
+                if !word.isEmpty {
+                    tokens.append(TranscriptToken(Substring(word)))
+                    word = ""
+                }
+                space.append(character)
+            } else {
+                if word.isEmpty {
+                    separators.append(space)
+                    space = ""
+                }
+                word.append(character)
+            }
+        }
+        if !word.isEmpty {
+            tokens.append(TranscriptToken(Substring(word)))
+        }
+        self.init(tokens: tokens, separators: separators, tail: space)
+    }
+}
+
 /// One whitespace-separated piece of a transcript: a word with any
 /// punctuation stuck to its front and back.
 struct TranscriptToken {
@@ -323,6 +406,11 @@ struct TranscriptToken {
         return "."
     }
 
+    /// Two or more letters, all capitals, as in an abbreviation: "ER".
+    var isAllCapitals: Bool {
+        core.count > 1 && core.allSatisfy(\.isUppercase)
+    }
+
     mutating func capitalizeFirstLetter() {
         guard let first = core.first, first.isLowercase else { return }
         core = first.uppercased() + core.dropFirst()
@@ -334,6 +422,15 @@ extension Character {
 }
 
 extension String {
+    /// This whitespace, or `other` if that holds more line breaks. Where
+    /// words are taken out, the space left keeps any line break among them.
+    func keepingLineBreaks(of other: String?) -> String {
+        guard let other else { return self }
+        return other.lineBreaks > lineBreaks ? other : self
+    }
+
+    private var lineBreaks: Int { filter(\.isNewline).count }
+
     /// Drops commas, dashes, colons, semicolons and ellipses from the end.
     func droppingSoftPunctuation() -> String {
         var result = self

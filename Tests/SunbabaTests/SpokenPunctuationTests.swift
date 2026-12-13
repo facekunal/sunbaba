@@ -11,7 +11,7 @@ struct SpokenPunctuationTests {
     @Test func spokenMarksBecomePunctuation() {
         #expect(punctuated("Hello comma how are you question mark") == "Hello, how are you?")
         #expect(punctuated("See you soon full stop") == "See you soon.")
-        #expect(punctuated("Note colon buy milk") == "Note: buy milk")
+        #expect(punctuated("Note, colon, buy milk") == "Note: buy milk")
         #expect(punctuated("This is fine semicolon that is not") == "This is fine; that is not")
         #expect(punctuated("That's amazing exclamation mark") == "That's amazing!")
         #expect(punctuated("Write it full-stop") == "Write it.")
@@ -50,10 +50,28 @@ struct SpokenPunctuationTests {
         #expect(punctuated("The trial period ends Friday.") == "The trial period ends Friday.")
     }
 
+    @Test func colonOnlyCountsAfterAPause() {
+        #expect(punctuated("Note. Colon. Buy milk") == "Note: buy milk")
+        #expect(punctuated("I had colon cancer screening") == "I had colon cancer screening")
+    }
+
+    @Test func newLineNeedsAPauseOnOneSide() {
+        #expect(punctuated("Thanks, new line see you") == "Thanks,\nsee you")
+        #expect(punctuated("We sell two new line items") == "We sell two new line items")
+    }
+
+    @Test func abbreviationKeepsItsFullStop() {
+        #expect(punctuated("Meet me at 5 p.m. comma then we leave") == "Meet me at 5 p.m., then we leave")
+        #expect(punctuated("Is it 5 p.m. question mark") == "Is it 5 p.m.?")
+        #expect(punctuated("Bring pens, paper, etc. full stop") == "Bring pens, paper, etc.")
+    }
+
     @Test func commandAfterADeterminerIsAWord() {
         #expect(punctuated("Put a comma here") == "Put a comma here")
         #expect(punctuated("Add a full stop after it") == "Add a full stop after it")
         #expect(punctuated("Cancer of the colon is treatable.") == "Cancer of the colon is treatable.")
+        #expect(punctuated("Add an Oxford comma here") == "Add an Oxford comma here")
+        #expect(punctuated("The car came to a complete full stop") == "The car came to a complete full stop")
     }
 
     // MARK: Quotes

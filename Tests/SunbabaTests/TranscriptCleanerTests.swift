@@ -39,7 +39,18 @@ struct TranscriptCleanerTests {
     @Test func longerSpellingsAndCapitalsMatch() {
         #expect(cleaned("Ummm, okay.") == "Okay.")
         #expect(cleaned("We could, hmmm, wait.") == "We could wait.")
-        #expect(cleaned("UH, yes.") == "Yes.")
+        #expect(cleaned("Uh, yes.") == "Yes.")
+    }
+
+    @Test func wordsInCapitalsAreAbbreviations() {
+        #expect(cleaned("Take him to the ER.") == "Take him to the ER.")
+        #expect(cleaned("Um, take him to the ER.") == "Take him to the ER.")
+    }
+
+    @Test func lineBreaksSurvive() {
+        #expect(cleaned("Dear Sam,\num, meet at 4") == "Dear Sam,\nmeet at 4")
+        #expect(cleaned("First line\nI I think so") == "First line\nI think so")
+        #expect(cleaned("Okay um\n") == "Okay\n")
     }
 
     @Test func aSentenceOfOnlyFillersDisappears() {
@@ -165,6 +176,16 @@ struct SelfCorrectionTests {
 
     @Test func aFullStopInsideTheCorrectionDoesNotSplitTheSentence() {
         #expect(deleting([2, 3, 4], from: "Call Mom tomorrow. No wait, today.") == "Call Mom today.")
+    }
+
+    @Test func aCorrectionEndingInANameOrDayKeepsTheSentence() {
+        #expect(deleting([2, 3, 4], from: "Call Mom tomorrow. No wait, Tuesday.") == "Call Mom Tuesday.")
+        #expect(deleting([3, 4], from: "Send it to John. Sorry, Priya.") == "Send it to Priya.")
+    }
+
+    @Test func lineBreaksSurviveACorrection() {
+        #expect(deleting([4, 5, 6], from: "Dear Sam,\nmeet at 3 no wait 4") == "Dear Sam,\nmeet at 4")
+        #expect(deleting([2, 3], from: "Meet at 3 sorry 4\n") == "Meet at 4\n")
     }
 
     @Test func correctionAtTheStartCapitalizesWhatFollows() {
