@@ -60,6 +60,9 @@ struct TranscriptCleanerTests {
 
     @Test func severalFillersInARow() {
         #expect(cleaned("So, um, uh, the plan is fine.") == "So the plan is fine.")
+        // A comma that closes a list item or an aside stays.
+        #expect(cleaned("Pick up milk, eggs, um, bread.") == "Pick up milk, eggs, bread.")
+        #expect(cleaned("The budget is, like, um, about 10% over.") == "The budget is, like, about 10% over.")
     }
 
     // MARK: Repeats
@@ -90,6 +93,29 @@ struct TranscriptCleanerTests {
 
     @Test func fillerAndRestartTogether() {
         #expect(cleaned("Um, we- we should, uh, go.") == "We should go.")
+    }
+
+    @Test func repeatedPhraseIsCollapsed() {
+        #expect(cleaned("We should we should go.") == "We should go.")
+        #expect(cleaned("I think, I think we should go.") == "I think we should go.")
+        #expect(cleaned("We should we should we should go.") == "We should go.")
+        #expect(cleaned("Okay. We should we should go.") == "Okay. We should go.")
+    }
+
+    @Test func multiWordRestartIsCollapsed() {
+        #expect(cleaned("Can you send- can you send it?") == "Can you send it?")
+        #expect(cleaned("Tell her... tell her I said hi.") == "Tell her I said hi.")
+    }
+
+    @Test func intendedPhraseRepeatsStay() {
+        #expect(cleaned("Thank you, thank you, everyone.") == "Thank you, thank you, everyone.")
+        #expect(cleaned("Come on, come on, we're late.") == "Come on, come on, we're late.")
+        #expect(cleaned("Dear Sam,\nDear Sam, hi") == "Dear Sam,\nDear Sam, hi")
+    }
+
+    @Test func countsRepeatedPhraseWords() {
+        let result = TranscriptCleaner.clean("We should we should go.", language: "en")
+        #expect(result.removedRepeats == 2)
     }
 
     @Test func countsWhatWasRemoved() {

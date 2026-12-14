@@ -15,8 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let recorder = ShortcutRecorderController()
     private let dictionaryStore = PersonalDictionaryStore()
     private var dictionary = PersonalDictionary()
-    private var dictionaryCorrector = DictionaryCorrector(words: [])
-    private var nearMissMatcher = NearMissMatcher(words: [])
+    /// Cleanup and the dictionary, shared with the audio eval.
+    private lazy var textPipeline = TextPipeline(corrector: corrector)
     /// The dictionary file is there but couldn't be read, so it's neither
     /// used nor saved over.
     private var isDictionaryLocked = false
@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let corrector = self.corrector
                     Task { await corrector.prewarm() }
                 }
-                if self.preferences.asksAboutSoundAlikes, !self.nearMissMatcher.isEmpty {
+                if self.textPipeline.mayAskAboutSoundAlikes(self.pipelineSettings) {
                     let corrector = self.corrector
                     Task { await corrector.prewarmSoundAlikes() }
                 }
@@ -173,8 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 timings.transcribed = .now
                 // Only lengths are logged, never the text.
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(transcript.text.count, privacy: .public) characters")
-                let cleaned = await self.cleanUp(transcript)
-                let text = await self.applyDictionary(cleaned, language: transcript.language)
+                let (text, _) = await self.textPipeline.run(transcript, settings: self.pipelineSettings)
                 timings.cleaned = .now
                 if !text.isEmpty {
                     timings.placed = await self.insert(text, dictation: number)
@@ -190,77 +189,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Takes fillers and stumbles out, turns spoken punctuation ("comma")
-    /// into marks, and drops words the speaker took back, as far as the
-    /// window's setting asks.
-    private func cleanUp(_ transcript: Transcriber.Transcript) async -> String {
-        let level = preferences.cleanup
-        guard level != .off else { return transcript.text }
-        let cleaned = TranscriptCleaner.clean(transcript.text, language: transcript.language)
-        // Fillers come out first, so "um, comma" leaves just the comma.
-        let punctuated = SpokenPunctuation.apply(cleaned.text, language: transcript.language)
-        // Only counts, times and the language are logged, never the words.
-        Log.transcription.info("Cleanup (\(transcript.language ?? "no language", privacy: .public)): removed \(cleaned.removedFillers, privacy: .public) fillers and \(cleaned.removedRepeats, privacy: .public) repeated words, turned \(punctuated.replaced, privacy: .public) spoken commands into punctuation")
-        let text = punctuated.text
-        guard level == .fillersAndCorrections, !text.isEmpty else { return text }
-
-        let started = ContinuousClock.now
-        let outcome = await corrector.correct(text, language: transcript.language)
-        let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
-        switch outcome {
-        case .corrected(let corrected, let dropped):
-            Log.transcription.info("Correction pass removed \(dropped, privacy: .public) words in \(elapsed, privacy: .public) ms")
-            return corrected
-        case .nothingToCorrect:
-            Log.transcription.info("Correction pass found nothing to remove in \(elapsed, privacy: .public) ms")
-        case .skipped:
-            break
-        case .timedOut:
-            Log.transcription.info("Correction pass gave up after \(elapsed, privacy: .public) ms; pasting without it")
-        case .rejected:
-            Log.transcription.info("Correction pass answer ignored: it would have removed too much")
-        case .unavailable(let reason):
-            Log.transcription.info("Correction pass unavailable: \(reason, privacy: .public)")
-        }
-        return text
-    }
-
-    /// Writes the words in the personal dictionary the way the user writes
-    /// them, and, where turned on, fixes words that sound like them. Runs
-    /// last, whatever Clean up speech is set to, so the user's form is
-    /// what's pasted.
-    private func applyDictionary(_ text: String, language: String?) async -> String {
-        guard !dictionaryCorrector.isEmpty, !text.isEmpty else { return text }
-        let exact = dictionaryCorrector.apply(text)
-        // Only counts are logged, never the words.
-        Log.transcription.info("Dictionary changed \(exact.replaced, privacy: .public) words or phrases")
-
-        let fixesNearMisses = preferences.fixesNearMisses
-        let asksModel = preferences.asksAboutSoundAlikes
-        guard fixesNearMisses || asksModel, !nearMissMatcher.isEmpty else { return exact.text }
-        let candidates = nearMissMatcher.candidates(in: exact.text) { word in
-            SpellCheck.isKnownWord(word, language: language)
-        }
-        guard !candidates.isEmpty else { return exact.text }
-
-        var chosen = fixesNearMisses ? candidates.filter(\.isClose) : []
-        let unsure = candidates.filter { !chosen.contains($0) }
-        if asksModel, !unsure.isEmpty {
-            let started = ContinuousClock.now
-            let outcome = await corrector.chooseSoundAlikes(in: exact.text, candidates: unsure, language: language)
-            let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
-            switch outcome {
-            case .chosen(let picked):
-                chosen += unsure.indices.filter { picked.contains($0) }.map { unsure[$0] }
-                Log.transcription.info("Sound-alike check picked \(picked.count, privacy: .public) of \(unsure.count, privacy: .public) in \(elapsed, privacy: .public) ms")
-            case .timedOut:
-                Log.transcription.info("Sound-alike check gave up after \(elapsed, privacy: .public) ms")
-            case .unavailable(let reason):
-                Log.transcription.info("Sound-alike check unavailable: \(reason, privacy: .public)")
-            }
-        }
-        Log.transcription.info("Dictionary fixed \(chosen.count, privacy: .public) near misses of \(candidates.count, privacy: .public) found")
-        return NearMissMatcher.apply(chosen, to: exact.text)
+    /// The window's settings for cleanup and the dictionary.
+    private var pipelineSettings: TextPipeline.Settings {
+        TextPipeline.Settings(
+            cleanup: preferences.cleanup,
+            fixesNearMisses: preferences.fixesNearMisses,
+            asksAboutSoundAlikes: preferences.asksAboutSoundAlikes
+        )
     }
 
     // MARK: - Personal dictionary
@@ -305,8 +240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func dictionaryChanged() {
         let words = isDictionaryLocked ? [] : dictionary.enabledWords
-        dictionaryCorrector = DictionaryCorrector(words: words)
-        nearMissMatcher = NearMissMatcher(words: words)
+        textPipeline.dictionary = DictionaryCorrector(words: words)
+        textPipeline.nearMisses = NearMissMatcher(words: words)
         settings.dictionaryEntries = dictionary.entries
         settings.isDictionaryLocked = isDictionaryLocked
         updateWhisperPrompt()
@@ -366,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return SettingsModel.SpeedChoice(
                 speed: speed,
                 variant: variant,
-                isDownloaded: variant.map(Transcriber.isDownloaded) ?? false,
+                isDownloaded: variant.map { Transcriber.isDownloaded($0) } ?? false,
                 sizeText: variant.flatMap(ModelCatalog.downloadSizeText(of:))
             )
         }

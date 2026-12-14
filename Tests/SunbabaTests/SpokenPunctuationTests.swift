@@ -92,6 +92,17 @@ struct SpokenPunctuationTests {
         #expect(punctuated("I'll quote you on that.") == "I'll quote you on that.")
     }
 
+    @Test func bracketsWrapTheWordsBetween() {
+        #expect(punctuated("Call me open bracket after six close bracket") == "Call me (after six)")
+        #expect(punctuated("The report open parenthesis draft close parenthesis is ready full stop") == "The report (draft) is ready.")
+        #expect(punctuated("Call me, open bracket, after six, close bracket.") == "Call me, (after six).")
+    }
+
+    @Test func loneBracketStaysWords() {
+        #expect(punctuated("Open bracket notation is common.") == "Open bracket notation is common.")
+        #expect(punctuated("Add an open bracket here close bracket") == "Add an open bracket here close bracket")
+    }
+
     @Test func quoteUnquoteTogetherQuotesTheNextWord() {
         #expect(punctuated("He's a quote unquote expert.") == "He's a \"expert\".")
     }

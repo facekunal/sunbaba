@@ -46,7 +46,9 @@ enum TranscriptCleaner {
 
         let tokens = SpacedTokens(text)
         let (withoutFillers, removedFillers) = removeFillers(tokens, lexicon: lexicon)
-        let (result, removedRepeats) = removeRepeats(withoutFillers, lexicon: lexicon)
+        let (withoutRepeats, repeatedWords) = removeRepeats(withoutFillers, lexicon: lexicon)
+        let (result, repeatedPhraseWords) = removePhraseRepeats(withoutRepeats, lexicon: lexicon)
+        let removedRepeats = repeatedWords + repeatedPhraseWords
 
         guard removedFillers + removedRepeats > 0 else { return unchanged }
         return Result(
@@ -122,8 +124,14 @@ enum TranscriptCleaner {
                 capitalizeNext = true
             } else if !token.trailing.isEmpty, var previous = kept.popLast() {
                 // The word sat between commas or dashes:
-                // "send it, uh, today" -> "send it today".
-                previous.trailing = previous.trailing.droppingSoftPunctuation()
+                // "send it, uh, today" -> "send it today". But a comma that
+                // closes a list item or an aside opened by an earlier comma
+                // stays: "milk, eggs, um, bread" -> "milk, eggs, bread",
+                // "is, like, um, about" -> "is, like, about".
+                let closesEarlierComma = previous.trailing == "," && kept.last?.trailing.hasSuffix(",") == true
+                if !closesEarlierComma {
+                    previous.trailing = previous.trailing.droppingSoftPunctuation()
+                }
                 kept.append(previous)
             }
         }
@@ -192,6 +200,76 @@ enum TranscriptCleaner {
             separators.append(separator)
         }
         return (SpacedTokens(tokens: result, separators: separators, tail: text.tail), removed)
+    }
+
+    /// Takes out a phrase of two to four words that's said again straight
+    /// away: "we should we should go" -> "we should go", "can you send-
+    /// can you send it" -> "can you send it". Each word taken out counts.
+    private static func removePhraseRepeats(_ text: SpacedTokens, lexicon: FillerLexicon) -> (SpacedTokens, Int) {
+        var tokens = text.tokens
+        var separators = text.separators
+        var removed = 0
+        var index = 0
+        while index < tokens.count {
+            var collapsed = false
+            for length in stride(from: 4, through: 2, by: -1) where index + 2 * length <= tokens.count {
+                let first = Array(tokens[index..<(index + length)])
+                let second = Array(tokens[(index + length)..<(index + 2 * length)])
+                // A line break among them was asked for, so they stay.
+                let spaces = separators[(index + 1)..<(index + 2 * length)]
+                guard !spaces.contains(where: { $0.contains(where: \.isNewline) }),
+                      isPhraseRestart(first, then: second, lexicon: lexicon)
+                else { continue }
+
+                var start = second[0]
+                let startedSentence = index == 0 || tokens[index - 1].endsSentence
+                if startedSentence, first[0].core.first?.isUppercase == true {
+                    // "We should we should go" -> "We should go".
+                    start.capitalizeFirstLetter()
+                }
+                start.leading = first[0].leading + start.leading
+                tokens[index + length] = start
+                let space = separators[index]
+                tokens.removeSubrange(index..<(index + length))
+                separators.removeSubrange(index..<(index + length))
+                separators[index] = space
+                removed += length
+                collapsed = true
+                break
+            }
+            // After a collapse, look again at the same place, for a phrase
+            // said three times.
+            if !collapsed { index += 1 }
+        }
+        return (SpacedTokens(tokens: tokens, separators: separators, tail: text.tail), removed)
+    }
+
+    /// Whether the phrase `first` is a false start that `second` repeats
+    /// word for word.
+    private static func isPhraseRestart(_ first: [TranscriptToken], then second: [TranscriptToken], lexicon: FillerLexicon) -> Bool {
+        guard first.count >= 2, first.count == second.count, let last = first.last else { return false }
+        for (index, (a, b)) in zip(first, second).enumerated() {
+            guard !a.core.isEmpty,
+                  a.core.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }),
+                  a.core.lowercased() == b.core.lowercased(),
+                  b.leading.isEmpty,
+                  index == 0 || a.leading.isEmpty
+            else { return false }
+            // Punctuation inside either phrase means they aren't one phrase.
+            if index < first.count - 1, !(a.trailing.isEmpty && b.trailing.isEmpty) { return false }
+        }
+        // A dash or an ellipsis after a phrase that's then said again is a
+        // restart: "can you send- can you send it".
+        if ["-", "–", "—", "...", "…"].contains(last.trailing) {
+            return true
+        }
+        // Without one, phrases are sometimes repeated on purpose ("thank
+        // you, thank you", "come on, come on"), so only those that start
+        // with a word nobody doubles on purpose ("we should, we should"),
+        // or, with no pause at all, of three or more words.
+        guard last.trailing.isEmpty || last.trailing == "," else { return false }
+        let startsWithStutterWord = lexicon.stutterWords.contains(first[0].core.lowercased())
+        return startsWithStutterWord || (last.trailing.isEmpty && first.count >= 3)
     }
 
     /// Whether `first` is a false start that `second` repeats.

@@ -1,0 +1,14 @@
+# Personal dictionary used by every case in cases.tsv, one entry per line,
+# written the way it should be pasted. Lines starting with # are skipped.
+git
+GitHub
+macOS
+iPhone
+PR
+Kunal
+Priya
+Sunbaba
+WhisperKit
+Kubernetes
+Node.js
+Visual Studio Code
