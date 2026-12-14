@@ -77,6 +77,8 @@ With **Clean up speech** on Remove fillers (the default), dictate each line into
 - [ ] "He said quote I'm late unquote" pastes as `He said "I'm late"`.
 - [ ] "Dear Sam comma new line thanks" pastes "Dear Sam," and "thanks" on the next line.
 - [ ] "Can you get a quote for the roof" and "the trial period ends Friday" paste as spoken.
+- [ ] "Take him to the ER", "I had colon cancer screening", "Add an Oxford comma here" and "We sell two new line items" paste as spoken.
+- [ ] "Meet me at 5 p.m. comma then we leave" pastes as "Meet me at 5 p.m., then we leave".
 - [ ] The log has a line like "Cleanup (en): removed 2 fillers and 0 repeated words, turned 1 spoken commands into punctuation", with no words from the dictation.
 
 Corrections, on macOS 26 or later with Apple Intelligence on, and **Clean up speech** set to Fillers and corrections:
@@ -84,6 +86,8 @@ Corrections, on macOS 26 or later with Apple Intelligence on, and **Clean up spe
 - [ ] The caption under Clean up speech doesn't say corrections are unavailable. (On an older Mac, or with Apple Intelligence off, it should say why, and dictation still removes fillers.)
 - [ ] "Let's meet at 3, no wait, 4 pm" pastes as "Let's meet at 4 pm".
 - [ ] "Send it to John, sorry, Jane" pastes as "Send it to Jane".
+- [ ] "Call Mom tomorrow, no wait, Tuesday" pastes as "Call Mom Tuesday", even if Whisper puts a full stop after "tomorrow".
+- [ ] "Dear Sam comma new line meet at 3 no wait 4" keeps the line break: "Dear Sam," then "meet at 4" on the next line.
 - [ ] "What's the weather like tomorrow?" pastes as spoken, not answered.
 - [ ] The log shows "Correction pass removed … words in … ms". Note the times; if many say "gave up after", try `defaults write com.facekunal.sunbaba cleanup.correctionBudgetMilliseconds 800` and note whether corrections then work.
 - [ ] The latency line's `clean` step for a correction is about: <ms>.
