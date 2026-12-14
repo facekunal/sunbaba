@@ -10,9 +10,10 @@ import Foundation
 ///
 /// Like the rest of the cleanup, it's cautious about words that are also
 /// ordinary content. A command right after "a", "the" and the like is left
-/// as a word ("put a comma here", "get a quote"), "quote" only counts when
-/// an "unquote" closes it, and "period" only counts after a pause ("I'm
-/// done, period"), not in "the trial period".
+/// as a word ("put a comma here", "add an Oxford comma"), "quote" only
+/// counts when an "unquote" closes it, and "period" and "colon" only count
+/// after a pause ("I'm done, period"), not in "the trial period" or "colon
+/// cancer". "New line" needs a pause on one side, so "new line items" stays.
 enum SpokenPunctuation {
     struct Result: Equatable {
         let text: String
@@ -68,15 +69,20 @@ enum SpokenPunctuation {
         var found: [(start: Int, command: Command)] = []
 
         var index = 0
+        // Where the last command ended. A command said straight after
+        // another counts as after a pause: "comma new line".
+        var lastCommandEnd: Int?
         while index < tokens.count {
+            let afterCommand = lastCommandEnd == index
             let match = phrases
-                .filter { $0.matches(words, at: index, tokens: tokens) }
+                .filter { $0.matches(words, at: index, tokens: tokens, afterCommand: afterCommand) }
                 .max { $0.words.count < $1.words.count }
             if let match,
                !followsDeterminer(index, words: words, tokens: tokens)
                 || isQuoteUnquote(match, at: index, words: words, tokens: tokens, phrases: phrases) {
                 found.append((index, Command(kind: match.kind, length: match.words.count)))
                 index += match.words.count
+                lastCommandEnd = index
             } else {
                 index += 1
             }
@@ -112,11 +118,20 @@ enum SpokenPunctuation {
         return phrases.contains { $0.kind == .closeQuote && $0.matches(words, at: next, tokens: tokens) }
     }
 
-    /// Whether the word at `index` comes straight after "a", "the" or the
-    /// like, which makes it a word in the sentence: "add a comma here".
+    /// Whether the word at `index` comes after "a", "the" or the like,
+    /// which makes it a word in the sentence: "add a comma here". Up to two
+    /// describing words may come between: "an Oxford comma", "a complete
+    /// full stop".
     private static func followsDeterminer(_ index: Int, words: [String], tokens: [TranscriptToken]) -> Bool {
-        guard index > 0, tokens[index - 1].trailing.isEmpty else { return false }
-        return Phrase.determiners.contains(words[index - 1])
+        var before = index - 1
+        var describing = 0
+        while before >= 0, tokens[before].trailing.isEmpty {
+            if Phrase.determiners.contains(words[before]) { return true }
+            guard describing < 2, Phrase.describingWords.contains(words[before]) else { return false }
+            describing += 1
+            before -= 1
+        }
+        return false
     }
 
     // MARK: - Rebuilding the text
@@ -186,7 +201,16 @@ enum SpokenPunctuation {
                 if spokenMarkAt.contains(index) {
                     previous.trailing += mark
                 } else {
-                    previous.trailing = previous.trailing.droppingMarks() + mark
+                    let abbreviation = previous.isAbbreviation
+                    var trailing = previous.trailing.droppingMarks()
+                    // The full stop of "p.m." or "etc." is part of the
+                    // word, so it stays: "5 p.m., then". It also ends a
+                    // sentence, so a spoken full stop isn't added twice.
+                    if abbreviation, trailing.isEmpty { trailing = "." }
+                    if !(abbreviation && trailing == "." && mark == ".") {
+                        trailing += mark
+                    }
+                    previous.trailing = trailing
                 }
                 tokens.append(previous)
                 spokenMarkAt.insert(index)
@@ -234,16 +258,33 @@ extension SpokenPunctuation {
         /// Normalized words, as `normalized(_:)` makes them.
         let words: [String]
         let kind: Kind
-        /// Only counts after a pause, for words that are often content.
-        var needsPauseBefore = false
+        /// Where a pause has to be for it to count, for words that are
+        /// often content.
+        var pause: Pause
 
-        init(_ words: String, _ kind: Kind, needsPauseBefore: Bool = false) {
-            self.words = words.split(separator: " ").map(String.init)
-            self.kind = kind
-            self.needsPauseBefore = needsPauseBefore
+        /// Where a command that's also an ordinary word needs a pause.
+        enum Pause {
+            /// Counts anywhere.
+            case anywhere
+            /// "I'm done, period", but not "the trial period".
+            case before
+            /// "Dear Sam, new line" or "okay new line, thanks", but not
+            /// "two new line items".
+            case beforeOrAfter
         }
 
-        func matches(_ normalized: [String], at index: Int, tokens: [TranscriptToken]) -> Bool {
+        init(_ words: String, _ kind: Kind, pause: Pause = .anywhere) {
+            self.words = words.split(separator: " ").map(String.init)
+            self.kind = kind
+            self.pause = pause
+        }
+
+        /// Whether the words at `index` say this command. `afterCommand`
+        /// is true when another command ends just before, which counts as
+        /// a pause.
+        func matches(
+            _ normalized: [String], at index: Int, tokens: [TranscriptToken], afterCommand: Bool = false
+        ) -> Bool {
             guard index + words.count <= normalized.count,
                   Array(normalized[index..<(index + words.count)]) == words
             else { return false }
@@ -255,12 +296,17 @@ extension SpokenPunctuation {
             guard tokens[index..<(index + words.count - 1)].allSatisfy({ $0.trailing.isEmpty }) else {
                 return false
             }
-            if needsPauseBefore {
-                // "I'm done, period" or "I'm done. Period.", but not "the
-                // trial period".
-                guard index > 0, !tokens[index - 1].trailing.isEmpty else { return false }
+            // A pause shows as Whisper's punctuation, or the end of the
+            // dictation: "I'm done, period", "I'm done. Period.", "okay new
+            // line".
+            let pausedBefore = afterCommand || (index > 0 && !tokens[index - 1].trailing.isEmpty)
+            let end = index + words.count
+            let pausedAfter = end == tokens.count || !tokens[end - 1].trailing.isEmpty
+            switch pause {
+            case .anywhere: return true
+            case .before: return pausedBefore
+            case .beforeOrAfter: return pausedBefore || pausedAfter
             }
-            return true
         }
 
         /// Lowercased letters only, so "Full-stop" and "fullstop" match.
@@ -281,6 +327,14 @@ extension SpokenPunctuation {
             "their", "every", "each", "another",
         ]
 
+        /// Words that can sit between a determiner and a command that's
+        /// used as a word: "an Oxford comma", "a complete full stop".
+        static let describingWords: Set<String> = [
+            "oxford", "serial", "complete", "final", "extra", "missing", "stray", "single",
+            "double", "trailing", "next", "last", "first", "second", "little", "big", "small",
+            "tiny", "proper", "simple", "quick", "sudden", "abrupt", "whole", "same", "other",
+        ]
+
         // English only for now. Other languages say these differently
         // ("virgule", "Komma") and some of those words are common content
         // ("point", "Punkt"), so each needs its own careful list.
@@ -288,16 +342,16 @@ extension SpokenPunctuation {
             "en": [
                 Phrase("full stop", .mark(".")),
                 Phrase("fullstop", .mark(".")),
-                Phrase("period", .mark("."), needsPauseBefore: true),
+                Phrase("period", .mark("."), pause: .before),
                 Phrase("comma", .mark(",")),
                 Phrase("question mark", .mark("?")),
                 Phrase("exclamation mark", .mark("!")),
                 Phrase("exclamation point", .mark("!")),
-                Phrase("colon", .mark(":")),
+                Phrase("colon", .mark(":"), pause: .before),
                 Phrase("semicolon", .mark(";")),
                 Phrase("semi colon", .mark(";")),
-                Phrase("new line", .lineBreak("\n")),
-                Phrase("newline", .lineBreak("\n")),
+                Phrase("new line", .lineBreak("\n"), pause: .beforeOrAfter),
+                Phrase("newline", .lineBreak("\n"), pause: .beforeOrAfter),
                 Phrase("new paragraph", .lineBreak("\n\n")),
                 Phrase("quote", .openQuote),
                 Phrase("open quote", .openQuote),
@@ -315,6 +369,19 @@ extension SpokenPunctuation {
 }
 
 extension TranscriptToken {
+    /// Whether the full stop after this word belongs to it, as in "p.m.",
+    /// "e.g.", "U.S." or "etc.".
+    var isAbbreviation: Bool {
+        guard trailing.hasPrefix("."), !trailing.hasPrefix("..") else { return false }
+        return core.contains(".") || Self.abbreviations.contains(core.lowercased())
+    }
+
+    /// Common English abbreviations written without inner full stops.
+    private static let abbreviations: Set<String> = [
+        "etc", "mr", "mrs", "ms", "dr", "st", "jr", "sr", "vs", "inc", "ltd", "co", "corp",
+        "approx", "dept", "est", "prof", "ave", "fig", "vol",
+    ]
+
     /// "How" becomes "how", but "I", "I'm" and "NASA" stay as they are.
     mutating func lowercaseFirstLetterIfSentenceCase() {
         guard let first = core.first, first.isUppercase else { return }
