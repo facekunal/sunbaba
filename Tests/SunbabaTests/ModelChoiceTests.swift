@@ -154,6 +154,24 @@ struct PreferencesTests {
             let preferences = Preferences(defaults: defaults)
             #expect(preferences.speed == .auto)
             #expect(preferences.isPillEnabled)
+            #expect(preferences.languages.isEmpty)
+        }
+    }
+
+    @Test func pinnedLanguagesLoadBackInOrder() throws {
+        try withDefaults { defaults in
+            Preferences(defaults: defaults).languages = ["hi", "EN", "hi"]
+            #expect(Preferences(defaults: defaults).languages == ["hi", "en"])
+            #expect(defaults.stringArray(forKey: Preferences.languagesKey) == ["hi", "en"])
+            Preferences(defaults: defaults).languages = []
+            #expect(Preferences(defaults: defaults).languages.isEmpty)
+        }
+    }
+
+    @Test func unreadableLanguagesAreAuto() throws {
+        try withDefaults { defaults in
+            defaults.set("hi", forKey: Preferences.languagesKey)
+            #expect(Preferences(defaults: defaults).languages.isEmpty)
         }
     }
 

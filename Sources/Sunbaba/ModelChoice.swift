@@ -20,7 +20,7 @@ enum Speed: String, CaseIterable, Identifiable {
 
 /// Picks the model behind each speed from the models WhisperKit lists as
 /// supported on this Mac. Only multilingual models are offered, because
-/// the language is detected rather than set.
+/// the language is detected or pinned rather than always English.
 enum ModelCatalog {
     /// What's known about a WhisperKit model from its name.
     struct Traits: Equatable {
@@ -186,6 +186,7 @@ struct Preferences {
     static let nearMissesKey = "dictionary.nearMisses"
     static let soundAlikesKey = "dictionary.appleModelHints"
     static let whisperHintsKey = "dictionary.whisperHints"
+    static let languagesKey = "transcription.languages"
 
     var defaults: UserDefaults = .standard
 
@@ -199,6 +200,13 @@ struct Preferences {
     var isPillEnabled: Bool {
         get { defaults.object(forKey: Self.pillKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.pillKey) }
+    }
+
+    /// The pinned languages, as Whisper codes in the user's order. Empty
+    /// (or nothing readable saved) means Auto.
+    var languages: [String] {
+        get { LanguageChoice(pinned: defaults.stringArray(forKey: Self.languagesKey) ?? []).pinned }
+        nonmutating set { defaults.set(LanguageChoice(pinned: newValue).pinned, forKey: Self.languagesKey) }
     }
 
     /// Removing fillers if nothing (or nothing readable) is saved.
