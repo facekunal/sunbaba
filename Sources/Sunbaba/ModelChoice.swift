@@ -186,6 +186,7 @@ struct Preferences {
     static let nearMissesKey = "dictionary.nearMisses"
     static let soundAlikesKey = "dictionary.appleModelHints"
     static let whisperHintsKey = "dictionary.whisperHints"
+    static let handsFreeKey = "dictation.handsFree"
 
     var defaults: UserDefaults = .standard
 
@@ -193,6 +194,12 @@ struct Preferences {
     var speed: Speed {
         get { defaults.string(forKey: Self.speedKey).flatMap(Speed.init(rawValue:)) ?? .auto }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.speedKey) }
+    }
+
+    /// Double-tap the shortcut for hands-free dictation. On unless turned off.
+    var isHandsFreeEnabled: Bool {
+        get { defaults.object(forKey: Self.handsFreeKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.handsFreeKey) }
     }
 
     /// The on-screen pill. On unless turned off.

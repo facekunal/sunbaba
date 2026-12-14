@@ -42,6 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The speed in use before a change, to go back to if it fails.
     private var speedBeforeChange: Speed?
     private var missingPermissions: [Permission] = []
+    /// The app in front when the current hands-free dictation started, to
+    /// say so if the text lands somewhere else. Never logged.
+    private var handsFreeStartApp: pid_t?
+    /// Updates the hands-free clock and stops at the length limit.
+    private var handsFreeTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
@@ -51,9 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.onMenuWillOpen = { [weak self] in self?.refreshPermissions() }
         menuBar.onOpenWindow = { [weak self] in self?.openWindow(nil) }
 
-        shortcuts.onPress = { [weak self] in self?.startDictation() }
-        shortcuts.onRelease = { [weak self] in self?.stopDictation() }
+        shortcuts.isHandsFreeEnabled = preferences.isHandsFreeEnabled
+        shortcuts.onStart = { [weak self] in self?.startDictation() }
+        shortcuts.onStop = { [weak self] in self?.stopDictation() }
         shortcuts.onDiscard = { [weak self] in self?.discardDictation() }
+        shortcuts.onHandsFreeChange = { [weak self] in self?.handsFreeChanged() }
         shortcuts.onChange = { [weak self] in self?.shortcutChanged() }
 
         pill.level = { [weak self] in self?.audioCapture.voiceLevel ?? 0 }
@@ -118,9 +125,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
                 Log.audio.error("Microphone access is denied")
                 self.pill.show(.problem(.microphoneOff))
+                // Nothing is recording, so don't wait for a second tap or
+                // a tap to stop. A hold still ends on its release.
+                self.shortcuts.cancel()
             } catch {
                 Log.audio.error("Couldn't start microphone capture: \(String(describing: error), privacy: .public)")
                 self.pill.show(.problem(.microphoneFailed))
+                self.shortcuts.cancel()
             }
             self.updateIndicator()
         }
@@ -129,6 +140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func stopDictation() {
         Log.hotKey.info("Hold-to-talk released")
         var timings = DictationTimings(released: .now)
+        let startApp = handsFreeStartApp
+        handsFreeStartApp = nil
         guard let audio = audioCapture.stop() else {
             updateIndicator()
             // Nothing was recording, so say why. Only on a real release: fn
@@ -145,19 +158,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timings.micStopped = .now
         // Only the length is logged, never the audio itself.
         Log.audio.info("Microphone released after \(audio.duration, format: .fixed(precision: 2), privacy: .public) s (\(audio.samples.count, privacy: .public) samples)")
-        transcribe(audio, timings: timings)
+        transcribe(audio, timings: timings, handsFreeStartApp: startApp)
     }
 
     /// Stops the microphone and throws the audio away, when another key was
-    /// pressed during the hold (fn-Delete, for example), or the shortcut
-    /// was suspended mid-hold.
+    /// pressed during the hold (fn-Delete, for example), a tap had no
+    /// second tap, Esc cancelled hands-free, or the shortcut was suspended
+    /// mid-hold.
     private func discardDictation() {
         Log.hotKey.info("Recording discarded")
         _ = audioCapture.stop()
         updateIndicator()
     }
 
-    private func transcribe(_ audio: CapturedAudio, timings: DictationTimings) {
+    // MARK: - Hands-free
+
+    private func handsFreeChanged() {
+        handsFreeTimer?.invalidate()
+        handsFreeTimer = nil
+        if shortcuts.isHandsFree {
+            handsFreeStartApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handsFreeTick() }
+            }
+            // Common modes, so it also fires while a menu is open.
+            RunLoop.main.add(timer, forMode: .common)
+            handsFreeTimer = timer
+        } else {
+            // Stopping has already taken it; a cancel drops it.
+            handsFreeStartApp = nil
+        }
+        updateIndicator()
+    }
+
+    private func handsFreeTick() {
+        if audioCapture.capturedDuration >= AudioCapture.maxDuration {
+            Log.audio.info("Hands-free dictation reached \(Int(AudioCapture.maxDuration), privacy: .public) s; stopping and pasting")
+            shortcuts.reachedTimeLimit()
+            return
+        }
+        updateIndicator()
+    }
+
+    /// What the pill shows during a hands-free dictation, or nil.
+    private var handsFreeStatus: HandsFreeStatus? {
+        guard shortcuts.isHandsFree else { return nil }
+        return HandsFreeStatus(
+            keyName: shortcuts.activeName,
+            elapsedSeconds: Int(audioCapture.capturedDuration),
+            limitSeconds: Int(AudioCapture.maxDuration)
+        )
+    }
+
+    private func transcribe(_ audio: CapturedAudio, timings: DictationTimings, handsFreeStartApp: pid_t? = nil) {
         let number = timings.number
         dictationsInFlight.insert(number)
         updateIndicator()
@@ -176,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let (text, _) = await self.textPipeline.run(transcript, settings: self.pipelineSettings)
                 timings.cleaned = .now
                 if !text.isEmpty {
-                    timings.placed = await self.insert(text, dictation: number)
+                    timings.placed = await self.insert(text, dictation: number, handsFreeStartApp: handsFreeStartApp)
                 }
             } catch Transcriber.TranscriberError.notReady {
                 Log.transcription.error("Dictation dropped: the speech model isn't ready")
@@ -264,11 +317,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Pastes or copies the text, and returns when it reached the cursor
     /// or the clipboard, for the latency log.
-    private func insert(_ text: String, dictation number: Int) async -> ContinuousClock.Instant {
+    private func insert(_ text: String, dictation number: Int, handsFreeStartApp: pid_t?) async -> ContinuousClock.Instant {
         let outcome = await textInserter.insert(text) { [weak self] in
             // Command-V just went out: say so now, not after the clipboard
-            // restore wait.
-            self?.pill.show(.done)
+            // restore wait. After hands-free, also say if the text went
+            // to another app than the one in front at the start.
+            let front = NSWorkspace.shared.frontmostApplication
+            if let handsFreeStartApp, let front, front.processIdentifier != handsFreeStartApp {
+                self?.pill.show(.pastedInto(front.localizedName ?? "another app"))
+            } else {
+                self?.pill.show(.done)
+            }
             self?.finishDictation(number)
         }
         switch outcome {
@@ -418,6 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar?.setHotKeyHint(shortcuts.hint)
         settings.shortcut = configured.displayName
         settings.isFnShortcut = configured == .fn
+        settings.isModifierShortcut = configured.modifierKey != nil
         if let plan = shortcuts.plan {
             settings.activeShortcut = plan.active.displayName
             settings.shortcutNote = plan.active == plan.configured
@@ -474,6 +534,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recorder.onFinish = { [weak self] outcome in self?.finishRecordingShortcut(outcome) }
 
         settings.isPillEnabled = preferences.isPillEnabled
+        settings.isHandsFreeEnabled = preferences.isHandsFreeEnabled
+        settings.onSetHandsFreeEnabled = { [weak self] enabled in
+            guard let self else { return }
+            self.preferences.isHandsFreeEnabled = enabled
+            self.settings.isHandsFreeEnabled = enabled
+            self.shortcuts.isHandsFreeEnabled = enabled
+        }
         settings.cleanup = preferences.cleanup
         settings.correctionsNote = SelfCorrector.unavailableReason
         settings.onRecordShortcut = { [weak self] in self?.startRecordingShortcut() }
@@ -582,7 +649,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateIndicator() {
         pill.update(
             isListening: audioCapture.isCapturing,
-            pendingTranscriptions: dictationsInFlight.count
+            pendingTranscriptions: dictationsInFlight.count,
+            handsFree: handsFreeStatus
         )
         let health = AppHealth(
             microphoneMissing: missingPermissions.contains(.microphone),

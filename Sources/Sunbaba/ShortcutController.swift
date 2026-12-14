@@ -1,8 +1,11 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 /// Listens for the chosen hold-to-talk shortcut: through Carbon for a key
 /// combination, through `ModifierKeyMonitor` for a modifier on its own.
+/// `DictationGesture` turns its presses and releases into holds, and into
+/// double-taps for hands-free dictation.
 @MainActor
 final class ShortcutController {
     enum ChangeResult: Equatable {
@@ -16,16 +19,25 @@ final class ShortcutController {
         case failed
     }
 
-    var onPress: (() -> Void)?
-    var onRelease: (() -> Void)?
-    /// The hold turned out not to be dictation: drop the recording.
+    /// Open the microphone.
+    var onStart: (() -> Void)?
+    /// Close the microphone, then transcribe and paste.
+    var onStop: (() -> Void)?
+    /// The recording isn't wanted (another key during a hold, a lone tap,
+    /// Esc in hands-free): drop it.
     var onDiscard: (() -> Void)?
+    /// Hands-free dictation started or ended.
+    var onHandsFreeChange: (() -> Void)?
     /// What's listened for changed, or setting it up failed.
     var onChange: (() -> Void)?
 
     private let store = ShortcutStore()
     private let hotKey = HoldToTalkHotKey()
     private let monitor = ModifierKeyMonitor()
+    /// Esc, registered only while hands-free is on, so it can cancel.
+    private let escape = HoldToTalkHotKey(id: 2)
+    private var gesture = DictationGesture()
+    private var doubleTapTimer: Timer?
     private(set) var plan: ShortcutPlan?
     /// Why the shortcut couldn't be set up, if it couldn't.
     private(set) var failure: String?
@@ -36,17 +48,45 @@ final class ShortcutController {
     /// The saved shortcut, `fn` by default.
     var configured: Shortcut { store.load() }
 
+    /// Double-tap to start hands-free. Off, every release pastes.
+    var isHandsFreeEnabled: Bool {
+        get { gesture.isHandsFreeEnabled }
+        set { gesture.isHandsFreeEnabled = newValue }
+    }
+
+    /// A hands-free dictation is going on.
+    var isHandsFree: Bool { gesture.isHandsFree }
+
+    /// The shortcut that works right now, as in "Tap fn to stop".
+    var activeName: String { (plan?.active ?? configured).displayName }
+
     /// How to start dictation, or why the shortcut isn't available.
     var hint: String {
         failure ?? plan?.hint ?? "Hold \(configured.displayName) to talk"
     }
 
     init() {
-        hotKey.onPress = { [weak self] in self?.onPress?() }
-        hotKey.onRelease = { [weak self] in self?.onRelease?() }
-        monitor.onPress = { [weak self] in self?.onPress?() }
-        monitor.onRelease = { [weak self] in self?.onRelease?() }
-        monitor.onDiscard = { [weak self] in self?.onDiscard?() }
+        hotKey.onPress = { [weak self] in self?.perform { $0.press(at: .now) } }
+        hotKey.onRelease = { [weak self] in self?.perform { $0.release(at: .now) } }
+        monitor.onPress = { [weak self] in self?.perform { $0.press(at: .now) } }
+        monitor.onRelease = { [weak self] in self?.perform { $0.release(at: .now) } }
+        monitor.onDiscard = { [weak self] in self?.perform { $0.otherKeyPressed() } }
+        escape.onPress = { [weak self] in
+            Log.hotKey.info("Hands-free cancelled with Esc")
+            self?.cancel()
+        }
+    }
+
+    /// Ends a hands-free dictation, or a tap waiting for a second one, with
+    /// nothing pasted. A hold is left to its release.
+    func cancel() {
+        perform { $0.cancel() }
+    }
+
+    /// The recording is as long as it can be: a hands-free dictation stops
+    /// and pastes.
+    func reachedTimeLimit() {
+        perform { $0.reachedLimit() }
     }
 
     /// Starts listening, or switches if the permission or the saved
@@ -55,9 +95,10 @@ final class ShortcutController {
         guard !isSuspended else { return }
         let wanted = ShortcutPlan(configured: store.load(), accessibilityTrusted: AXIsProcessTrusted())
 
-        // Switching mid-hold would lose the release and leave the
-        // microphone open, so wait for the next call.
-        if wanted != plan, !hotKey.isHeld, !monitor.isHeld {
+        // Switching mid-hold or mid-hands-free would lose the release or
+        // the stopping tap and leave the microphone open, so wait for the
+        // next call.
+        if wanted != plan, !hotKey.isHeld, !monitor.isHeld, !gesture.isBusy {
             plan = wanted
             activate(wanted)
         }
@@ -69,6 +110,9 @@ final class ShortcutController {
         watchForAccessibility(false)
         hotKey.unregister()
         monitor.stop()
+        escape.unregister()
+        doubleTapTimer?.invalidate()
+        doubleTapTimer = nil
         plan = nil
     }
 
@@ -77,12 +121,9 @@ final class ShortcutController {
     /// is discarded rather than left recording.
     func suspend() {
         guard !isSuspended else { return }
-        let wasHeld = hotKey.isHeld || monitor.isHeld
         isSuspended = true
         stop()
-        if wasHeld {
-            onDiscard?()
-        }
+        perform { $0.reset() }
     }
 
     /// Listens again, for whichever shortcut is saved now.
@@ -143,6 +184,56 @@ final class ShortcutController {
             failure = "Couldn't set up \(shortcut.displayName)"
             Log.hotKey.error("Failed to register shortcut: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Feeds one event to the gesture and passes on what it means.
+    private func perform(_ event: (inout DictationGesture) -> [DictationGesture.Action]) {
+        let wasHandsFree = gesture.isHandsFree
+        let actions = event(&gesture)
+        for action in actions {
+            switch action {
+            case .start: onStart?()
+            case .stop: onStop?()
+            case .discard: onDiscard?()
+            }
+        }
+        scheduleDoubleTapTimer()
+        if gesture.isHandsFree != wasHandsFree {
+            handsFreeChanged()
+        }
+    }
+
+    private func handsFreeChanged() {
+        if gesture.isHandsFree {
+            Log.hotKey.info("Hands-free dictation started")
+            // Carbon, so it works with either kind of shortcut and needs no
+            // permission. While it's registered, Esc goes only to Sunbaba.
+            do {
+                try escape.register(Self.escapeKey)
+            } catch {
+                Log.hotKey.error("Couldn't register Esc to cancel hands-free: \(String(describing: error), privacy: .public)")
+            }
+        } else {
+            escape.unregister()
+        }
+        onHandsFreeChange?()
+    }
+
+    private static let escapeKey = Shortcut(keyCode: UInt16(kVK_Escape), modifiers: 0, displayName: "Esc")
+
+    /// After a tap, waits out the double-tap window, then throws the tap's
+    /// recording away if no second tap came.
+    private func scheduleDoubleTapTimer() {
+        doubleTapTimer?.invalidate()
+        doubleTapTimer = nil
+        guard let deadline = gesture.doubleTapDeadline else { return }
+        let wait = (deadline - .now).components
+        let seconds = max(0, Double(wait.seconds) + Double(wait.attoseconds) / 1e18)
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.perform { $0.doubleTapWindowEnded() } }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        doubleTapTimer = timer
     }
 
     /// macOS sends no notification when Accessibility is granted, so check

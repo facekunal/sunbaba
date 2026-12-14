@@ -46,6 +46,11 @@ final class AudioCapture {
     /// on-screen pill. Only kept for drawing; never logged or stored.
     var voiceLevel: Double { isCapturing ? meter.level : 0 }
 
+    /// Seconds recorded so far. It stops growing at `maxDuration`.
+    var capturedDuration: TimeInterval {
+        Double(buffer?.count ?? 0) / Self.targetSampleRate
+    }
+
     func start() async throws {
         generation += 1
         let myGeneration = generation
@@ -178,6 +183,12 @@ private final class SampleBuffer: @unchecked Sendable {
         let room = maxSamples - samples.count
         guard room > 0 else { return }
         samples.append(contentsOf: newSamples.prefix(room))
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return samples.count
     }
 
     func takeAll() -> [Float] {
