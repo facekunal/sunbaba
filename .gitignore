@@ -4,3 +4,6 @@
 /.swiftpm/
 *.xcodeproj/xcuserdata/
 DerivedData/
+# Recorded eval clips and results stay on the Mac they were made on.
+/Evals/audio/clips/
+/Evals/audio/results/

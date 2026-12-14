@@ -145,7 +145,7 @@ defaults delete com.facekunal.sunbaba transcription.boostQuietSpeech            
 
 Run the tests with `scripts/test.sh`. They need Swift 6 (Xcode 16 or its command line tools).
 
-To measure whether a change makes dictation better or worse, see [the evals](Evals/README.md). The text eval runs with the tests and prints how many cleanup, punctuation and dictionary cases come out right.
+To measure whether a change makes dictation better or worse, see [the evals](Evals/README.md). The text eval runs with the tests and prints how many cleanup, punctuation and dictionary cases come out right. The audio eval (`scripts/eval.sh`) runs your own recorded clips on a Mac and prints the word error rate and how long each step took.
 
 To check a build end to end before calling V0 done, follow [the acceptance check](docs/acceptance-check.md).
 

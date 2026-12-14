@@ -42,6 +42,20 @@ actor Transcriber {
         static let empty = Transcript(text: "", language: nil)
     }
 
+    /// A transcript with how it was made, for the audio eval. Holds only
+    /// times and the gain besides the transcript.
+    struct Measured: Sendable {
+        let transcript: Transcript
+        /// How much quiet speech was turned up, 0 when it was left alone.
+        let boostGainDecibels: Double
+        /// Measuring the level and, if quiet, turning it up.
+        let boostTime: Duration
+        /// Whisper itself.
+        let whisperTime: Duration
+
+        static let empty = Measured(transcript: .empty, boostGainDecibels: 0, boostTime: .zero, whisperTime: .zero)
+    }
+
     /// Clips shorter than this are treated as accidental taps.
     static let minimumDuration: TimeInterval = 0.3
 
@@ -56,8 +70,17 @@ actor Transcriber {
     private var loading: (variant: String, task: Task<WhisperKit, Error>)?
     /// Set while `loading` is still downloading.
     private var downloadingVariant: String?
-    private let folders = ModelFolderStore()
+    private let defaults: UserDefaults
+    private let folders: ModelFolderStore
     private let booster = QuietSpeechBooster()
+
+    /// `defaults` holds the downloaded models' folders and the settings
+    /// for comparing models. The audio eval passes the app's own, so it
+    /// uses the models the app has downloaded.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        folders = ModelFolderStore(defaults: defaults)
+    }
 
     /// Where models and tokenizers are kept.
     static var modelsDirectory: URL {
@@ -68,22 +91,32 @@ actor Transcriber {
 
     /// The Auto model: an override from defaults if set, otherwise
     /// WhisperKit's recommendation for this chip.
-    static var recommendedVariant: String {
-        UserDefaults.standard.string(forKey: DefaultsKey.variantOverride)
+    static var recommendedVariant: String { recommendedVariant(in: .standard) }
+
+    static func recommendedVariant(in defaults: UserDefaults) -> String {
+        defaults.string(forKey: DefaultsKey.variantOverride)
             ?? WhisperKit.recommendedModels().default
     }
 
     /// The model behind each speed on this Mac.
-    static var speedVariants: [Speed: String] {
+    static var speedVariants: [Speed: String] { speedVariants(in: .standard) }
+
+    static func speedVariants(in defaults: UserDefaults) -> [Speed: String] {
         ModelCatalog.variants(
-            recommended: recommendedVariant,
+            recommended: recommendedVariant(in: defaults),
             supported: WhisperKit.recommendedModels().supported
         )
     }
 
     /// Whether `variant` is on disk, so switching to it needs no download.
-    static func isDownloaded(_ variant: String) -> Bool {
-        ModelFolderStore().folder(for: variant) != nil
+    static func isDownloaded(_ variant: String, defaults: UserDefaults = .standard) -> Bool {
+        ModelFolderStore(defaults: defaults).folder(for: variant) != nil
+    }
+
+    /// Whether quiet speech is turned up before transcribing: yes unless
+    /// turned off for comparing.
+    static func boostsQuietSpeech(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: DefaultsKey.boostQuietSpeech) as? Bool != false
     }
 
     var isReady: Bool { whisperKit != nil }
@@ -131,6 +164,12 @@ actor Transcriber {
     /// Transcribes in-memory audio. Returns empty text for silence or clips
     /// too short to be speech.
     func transcribe(_ audio: CapturedAudio) async throws -> Transcript {
+        try await transcribeMeasured(audio, boostQuietSpeech: Self.boostsQuietSpeech(in: defaults)).transcript
+    }
+
+    /// Transcribes like `transcribe`, timing the steps. `boostQuietSpeech`
+    /// turns very quiet speech up first.
+    func transcribeMeasured(_ audio: CapturedAudio, boostQuietSpeech: Bool) async throws -> Measured {
         guard audio.duration >= Self.minimumDuration else { return .empty }
         let whisperKit: WhisperKit
         if let current = self.whisperKit {
@@ -158,12 +197,20 @@ actor Transcriber {
             // Only the count is logged, never the words.
             Log.transcription.info("Prompted Whisper with \(tokens.count, privacy: .public) tokens of dictionary words")
         }
-        let samples = boostIfQuiet(audio.samples)
-        let results = try await whisperKit.transcribe(audioArray: samples, decodeOptions: options)
+        let boostStarted = ContinuousClock.now
+        let boosted = boostQuietSpeech ? boostIfQuiet(audio.samples) : (samples: audio.samples, gainDecibels: 0.0)
+        let whisperStarted = ContinuousClock.now
+        let results = try await whisperKit.transcribe(audioArray: boosted.samples, decodeOptions: options)
+        let whisperTime = ContinuousClock.now - whisperStarted
         let text = Self.clean(results.map(\.text).joined(separator: " "))
         // Long clips come back in pieces; the first one's language stands
         // for the whole clip.
-        return Transcript(text: text, language: text.isEmpty ? nil : results.first?.language)
+        return Measured(
+            transcript: Transcript(text: text, language: text.isEmpty ? nil : results.first?.language),
+            boostGainDecibels: boosted.gainDecibels,
+            boostTime: whisperStarted - boostStarted,
+            whisperTime: whisperTime
+        )
     }
 
     /// The dictionary words as prompt tokens for `whisperKit`'s tokenizer,
@@ -184,16 +231,12 @@ actor Transcriber {
 
     /// Turns up a dictation that came in very quietly, such as a whisper,
     /// so the model can hear it. Loud enough audio is returned as it is.
-    private func boostIfQuiet(_ samples: [Float]) -> [Float] {
-        if UserDefaults.standard.object(forKey: DefaultsKey.boostQuietSpeech) as? Bool == false {
-            return samples
-        }
+    private func boostIfQuiet(_ samples: [Float]) -> (samples: [Float], gainDecibels: Double) {
         let result = booster.boost(samples)
-        if result.gain > 1 {
-            // Only the gain is logged, never the audio.
-            Log.audio.info("Quiet speech turned up by \(result.gainDecibels, format: .fixed(precision: 1), privacy: .public) dB")
-        }
-        return result.samples
+        guard result.gain > 1 else { return (result.samples, 0) }
+        // Only the gain is logged, never the audio.
+        Log.audio.info("Quiet speech turned up by \(result.gainDecibels, format: .fixed(precision: 1), privacy: .public) dB")
+        return (result.samples, result.gainDecibels)
     }
 
     private func load(variant: String, onPhase: (@Sendable (LoadPhase) -> Void)?) async throws -> WhisperKit {

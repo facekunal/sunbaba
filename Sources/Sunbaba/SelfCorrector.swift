@@ -42,10 +42,24 @@ actor SelfCorrector {
     }
 
     /// How long to wait for the model before pasting without its help.
-    static var budget: Duration {
-        let saved = UserDefaults.standard.integer(forKey: DefaultsKey.budget)
+    static var budget: Duration { budget(in: .standard) }
+
+    /// The time limit saved in `defaults`, or 400 ms.
+    static func budget(in defaults: UserDefaults) -> Duration {
+        let saved = defaults.integer(forKey: DefaultsKey.budget)
         return .milliseconds(saved > 0 ? saved : 400)
     }
+
+    /// The time limit for this corrector, nil for the saved one. The
+    /// audio eval sets it, to see how long the model really takes.
+    private let fixedBudget: Duration?
+
+    init(budget: Duration? = nil) {
+        fixedBudget = budget
+    }
+
+    /// The time limit in use.
+    private var currentBudget: Duration { fixedBudget ?? Self.budget }
 
     /// Instructions for the model. The text it gets is only something to
     /// edit, never a request to it.
@@ -168,7 +182,7 @@ actor SelfCorrector {
         let prompt = Self.soundAlikePrompt(text: text, candidates: candidates)
         let numbers: [Int]?
         do {
-            numbers = try await Deadline.run(within: Self.budget) {
+            numbers = try await Deadline.run(within: currentBudget) {
                 let response = try await session.respond(
                     to: prompt,
                     schema: try Self.numbersSchema(
@@ -215,7 +229,7 @@ actor SelfCorrector {
         let prompt = Self.numberedPrompt(for: words)
         let numbers: [Int]?
         do {
-            numbers = try await Deadline.run(within: Self.budget) {
+            numbers = try await Deadline.run(within: currentBudget) {
                 let response = try await session.respond(
                     to: prompt,
                     schema: try Self.planSchema(),

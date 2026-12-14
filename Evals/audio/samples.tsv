@@ -1,0 +1,15 @@
+category	name	volume	spoken	expected
+# What macOS's voice says, and what Sunbaba should paste. Volume 1 is full.
+plain	meeting	1	Can we move the meeting to Thursday afternoon	Can we move the meeting to Thursday afternoon?
+plain	groceries	1	Pick up milk, eggs and bread on the way home.	Pick up milk, eggs and bread on the way home.
+plain	review	1	I left a few comments on the pull request, mostly small things.	I left a few comments on the pull request, mostly small things.
+fillers	ship	1	Um, so I think we should, uh, ship it on Monday.	So I think we should ship it on Monday.
+fillers	budget	1	The budget is, like, um, about ten percent over.	The budget is about ten percent over.
+corrections	friday	1	Let's meet on Tuesday, no wait, Friday at noon.	Let's meet on Friday at noon.
+corrections	priya	1	Send it to Kunal, I mean Priya, before lunch.	Send it to Priya before lunch.
+punctuation	list	1	First item comma second item comma third item period	First item, second item, third item.
+punctuation	newline	1	Hi team new line the build is green period	Hi team\nThe build is green.
+dictionary	whisperkit	1	We moved the app to WhisperKit and Kubernetes last week.	We moved the app to WhisperKit and Kubernetes last week.
+dictionary	vscode	1	Open the project in Visual Studio Code and push it to GitHub.	Open the project in Visual Studio Code and push it to GitHub.
+quiet	meeting	0.06	Can we move the meeting to Thursday afternoon	Can we move the meeting to Thursday afternoon?
+quiet	review	0.06	I left a few comments on the pull request, mostly small things.	I left a few comments on the pull request, mostly small things.
