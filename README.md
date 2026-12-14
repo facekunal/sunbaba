@@ -145,6 +145,8 @@ defaults delete com.facekunal.sunbaba transcription.boostQuietSpeech            
 
 Run the tests with `scripts/test.sh`. They need Swift 6 (Xcode 16 or its command line tools).
 
+To measure whether a change makes dictation better or worse, see [the evals](Evals/README.md). The text eval runs with the tests and prints how many cleanup, punctuation and dictionary cases come out right.
+
 To check a build end to end before calling V0 done, follow [the acceptance check](docs/acceptance-check.md).
 
 For quick iteration you can also run `swift run`, or open `Package.swift` in Xcode. Use the `.app` from `scripts/build-app.sh` when testing anything that needs a permission (microphone, accessibility), because macOS grants those to the app bundle.

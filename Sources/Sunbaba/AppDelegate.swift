@@ -196,12 +196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func cleanUp(_ transcript: Transcriber.Transcript) async -> String {
         let level = preferences.cleanup
         guard level != .off else { return transcript.text }
-        let cleaned = TranscriptCleaner.clean(transcript.text, language: transcript.language)
-        // Fillers come out first, so "um, comma" leaves just the comma.
-        let punctuated = SpokenPunctuation.apply(cleaned.text, language: transcript.language)
+        let steps = CleanupSteps.apply(transcript.text, language: transcript.language)
         // Only counts, times and the language are logged, never the words.
-        Log.transcription.info("Cleanup (\(transcript.language ?? "no language", privacy: .public)): removed \(cleaned.removedFillers, privacy: .public) fillers and \(cleaned.removedRepeats, privacy: .public) repeated words, turned \(punctuated.replaced, privacy: .public) spoken commands into punctuation")
-        let text = punctuated.text
+        Log.transcription.info("Cleanup (\(transcript.language ?? "no language", privacy: .public)): removed \(steps.cleaned.removedFillers, privacy: .public) fillers and \(steps.cleaned.removedRepeats, privacy: .public) repeated words, turned \(steps.punctuated.replaced, privacy: .public) spoken commands into punctuation")
+        let text = steps.text
         guard level == .fillersAndCorrections, !text.isEmpty else { return text }
 
         let started = ContinuousClock.now
