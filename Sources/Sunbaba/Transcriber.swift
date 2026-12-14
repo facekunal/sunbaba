@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 import WhisperKit
 
@@ -43,9 +44,15 @@ actor Transcriber {
     }
 
     /// A transcript with how it was made, for the audio eval. Holds only
-    /// times and the gain besides the transcript.
+    /// times, the gain and how the language was picked besides the
+    /// transcript.
     struct Measured: Sendable {
         let transcript: Transcript
+        /// How the language was picked from the pinned ones.
+        let languagePick: LanguageChoice.Pick
+        /// Detecting the language among several pinned ones, zero when
+        /// there was no separate detection step.
+        let languageTime: Duration
         /// How much quiet speech was turned up, 0 when it was left alone.
         let boostGainDecibels: Double
         /// Measuring the level and, if quiet, turning it up.
@@ -53,7 +60,10 @@ actor Transcriber {
         /// Whisper itself.
         let whisperTime: Duration
 
-        static let empty = Measured(transcript: .empty, boostGainDecibels: 0, boostTime: .zero, whisperTime: .zero)
+        static let empty = Measured(
+            transcript: .empty, languagePick: .auto, languageTime: .zero,
+            boostGainDecibels: 0, boostTime: .zero, whisperTime: .zero
+        )
     }
 
     /// Clips shorter than this are treated as accidental taps.
@@ -167,6 +177,20 @@ actor Transcriber {
         try await transcribeMeasured(audio, boostQuietSpeech: Self.boostsQuietSpeech(in: defaults)).transcript
     }
 
+    /// The languages pinned in the window, read from `defaults` for each
+    /// dictation, so a change counts from the next one. The audio eval
+    /// passes the app's defaults, so it uses them too.
+    static func pinnedLanguages(in defaults: UserDefaults = .standard) -> LanguageChoice {
+        LanguageChoice(pinned: Preferences(defaults: defaults).languages, known: Constants.languageCodes)
+    }
+
+    /// The languages Whisper knows, to pin in the window.
+    static func languageOptions(locale: Locale = .current) -> [LanguageChoice.Option] {
+        LanguageChoice.options(from: Constants.languages) { code in
+            locale.localizedString(forLanguageCode: code).map { $0.capitalized(with: locale) }
+        }
+    }
+
     /// Transcribes like `transcribe`, timing the steps. `boostQuietSpeech`
     /// turns very quiet speech up first.
     func transcribeMeasured(_ audio: CapturedAudio, boostQuietSpeech: Bool) async throws -> Measured {
@@ -184,10 +208,24 @@ actor Transcriber {
             throw TranscriberError.notReady
         }
 
+        let boostStarted = ContinuousClock.now
+        let boosted = boostQuietSpeech ? boostIfQuiet(audio.samples) : (samples: audio.samples, gainDecibels: 0.0)
+        let boostTime = ContinuousClock.now - boostStarted
+
+        let languageStarted = ContinuousClock.now
+        let pick = await pickLanguage(for: boosted.samples, whisperKit: whisperKit)
+        let languageTime = ContinuousClock.now - languageStarted
+        // Only the code and how it was picked are logged, never the words.
+        Log.transcription.info("Language \(pick.code ?? "detected by Whisper", privacy: .public) (\(pick.how.rawValue, privacy: .public))")
+
         var options = DecodingOptions(
             verbose: false,
             task: .transcribe,
-            language: nil, // detect, so mixed and non-English speech works
+            language: pick.code,
+            // WhisperKit (1.1.1) only detects the language when asked:
+            // with a nil language and no detection it writes English into
+            // the prompt, so Auto was in effect English before #41.
+            detectLanguage: pick.code == nil,
             skipSpecialTokens: true,
             withoutTimestamps: true,
             chunkingStrategy: .vad // only matters for clips over 30 seconds
@@ -197,20 +235,75 @@ actor Transcriber {
             // Only the count is logged, never the words.
             Log.transcription.info("Prompted Whisper with \(tokens.count, privacy: .public) tokens of dictionary words")
         }
-        let boostStarted = ContinuousClock.now
-        let boosted = boostQuietSpeech ? boostIfQuiet(audio.samples) : (samples: audio.samples, gainDecibels: 0.0)
         let whisperStarted = ContinuousClock.now
         let results = try await whisperKit.transcribe(audioArray: boosted.samples, decodeOptions: options)
         let whisperTime = ContinuousClock.now - whisperStarted
         let text = Self.clean(results.map(\.text).joined(separator: " "))
-        // Long clips come back in pieces; the first one's language stands
-        // for the whole clip.
+        // A pinned language is the one the clip was transcribed in. Under
+        // Auto, long clips come back in pieces, and the first one's
+        // language stands for the whole clip.
+        let language = pick.code ?? results.first?.language
         return Measured(
-            transcript: Transcript(text: text, language: text.isEmpty ? nil : results.first?.language),
+            transcript: Transcript(text: text, language: text.isEmpty ? nil : language),
+            languagePick: pick,
+            languageTime: languageTime,
             boostGainDecibels: boosted.gainDecibels,
-            boostTime: whisperStarted - boostStarted,
+            boostTime: boostTime,
             whisperTime: whisperTime
         )
+    }
+
+    // MARK: - Language
+
+    /// The language to transcribe `samples` in, from the pinned ones.
+    private func pickLanguage(for samples: [Float], whisperKit: WhisperKit) async -> LanguageChoice.Pick {
+        let choice = Self.pinnedLanguages(in: defaults)
+        switch choice.plan(modelIsMultilingual: whisperKit.textDecoder.isModelMultilingual) {
+        case .detectAny:
+            return .auto
+        case .fixed(let code, let how):
+            return LanguageChoice.Pick(code: code, how: how)
+        case .detectAmong(let codes):
+            let detected: String?
+            do {
+                detected = try await detectLanguage(among: codes, in: samples, whisperKit: whisperKit)
+            } catch {
+                Log.transcription.error("Language detection failed: \(String(describing: error), privacy: .public)")
+                detected = nil
+            }
+            return LanguageChoice.pick(detected: detected, among: codes)
+        }
+    }
+
+    /// The most likely of `codes` for the first 30 seconds of `samples`.
+    ///
+    /// Does what WhisperKit's `detectLangauge(audioArray:)` does, except
+    /// that the sampler can only pick one of `codes`: WhisperKit's own call
+    /// reports just the single most likely language of all, which may not
+    /// be pinned. It costs one more pass of the audio encoder.
+    private func detectLanguage(among codes: [String], in samples: [Float], whisperKit: WhisperKit) async throws -> String? {
+        guard let tokenizer = whisperKit.tokenizer else { return nil }
+        let allowed = Set(codes.compactMap { tokenizer.convertTokenToId("<|\($0)|>") })
+        guard !allowed.isEmpty else { return nil }
+        let blocked = tokenizer.allLanguageTokens.subtracting(allowed)
+
+        let decoder = whisperKit.textDecoder
+        let windowSamples = whisperKit.featureExtractor.windowSamples ?? Constants.defaultWindowSamples
+        guard let window = whisperKit.audioProcessor.padOrTrim(fromArray: samples, startAt: 0, toLength: windowSamples),
+              let features = try await whisperKit.featureExtractor.logMelSpectrogram(fromAudio: window),
+              let encoded = try await whisperKit.audioEncoder.encodeFeatures(features)
+        else { return nil }
+
+        let options = DecodingOptions(verbose: false)
+        let inputs = try decoder.prepareDecoderInputs(withPrompt: [tokenizer.specialTokens.startOfTranscriptToken])
+        let sampler = PinnedLanguageSampler(
+            blockedTokens: blocked,
+            base: GreedyTokenSampler(temperature: 0, eotToken: tokenizer.specialTokens.endToken, decodingOptions: options)
+        )
+        let result = try await decoder.detectLanguage(
+            from: encoded, using: inputs, sampler: sampler, options: options, temperature: 0
+        )
+        return result.language
     }
 
     /// The dictionary words as prompt tokens for `whisperKit`'s tokenizer,
@@ -287,5 +380,28 @@ actor Transcriber {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let placeholders: Set<String> = ["[BLANK_AUDIO]", "[ Silence ]", "(silence)"]
         return placeholders.contains(trimmed) ? "" : trimmed
+    }
+}
+
+/// Greedy sampling that never picks a blocked token. Language detection
+/// samples a single language token, so blocking every language that isn't
+/// pinned makes it pick the most likely pinned one.
+private struct PinnedLanguageSampler: TokenSampling {
+    /// Indexes into the [1, 1, vocabulary] logits.
+    private let blockedIndexes: [[Int]]
+    private let base: GreedyTokenSampler
+
+    init(blockedTokens: Set<Int>, base: GreedyTokenSampler) {
+        blockedIndexes = blockedTokens.sorted().map { [0, 0, $0] }
+        self.base = base
+    }
+
+    func update(tokens: [Int], logits: MLMultiArray, logProbs: [Float]) async -> SamplingResult {
+        logits.fill(indexes: blockedIndexes, with: -FloatType.infinity)
+        return await base.update(tokens: tokens, logits: logits, logProbs: logProbs)
+    }
+
+    func finalize(tokens: [Int], logProbs: [Float]) -> SamplingResult {
+        base.finalize(tokens: tokens, logProbs: logProbs)
     }
 }

@@ -248,6 +248,12 @@ struct ClipResult: Codable {
     let seconds: Double
     /// Whisper's language code, nil when it heard nothing.
     let language: String?
+    /// How the language was picked from the pinned ones (auto, pinned,
+    /// detected, fallback). Nil in results from before #41.
+    let languagePick: String?
+    /// Detecting the language among several pinned ones; zero when there
+    /// was no separate step. Not part of `whisperMilliseconds`.
+    let languageMilliseconds: Double?
     /// How much quiet speech was turned up, 0 when it wasn't.
     let boostDecibels: Double
     let referenceWords: Int
@@ -286,6 +292,8 @@ struct ClipResult: Codable {
         category = clip.category
         self.seconds = seconds
         language = measured.transcript.language
+        languagePick = measured.languagePick.how.rawValue
+        languageMilliseconds = EvalScoring.milliseconds(measured.languageTime)
         boostDecibels = measured.boostGainDecibels
         referenceWords = heardScore.referenceWords
         heardErrors = heardScore.errors
@@ -422,6 +430,13 @@ struct RunResult: Codable {
             return "\(boosted.count) of \(inCategory.count) in \(category) (\(range))"
         }
         lines.append("Quiet speech boost turned up \(boostParts.joined(separator: ", ")).")
+
+        // Picking among several pinned languages takes its own pass (#41).
+        let detected = clips.filter { $0.languagePick == "detected" || $0.languagePick == "fallback" }
+        if !detected.isEmpty {
+            let times = detected.compactMap(\.languageMilliseconds)
+            lines.append("Language detection among the pinned languages: \(detected.count) of \(clips.count) clips: \(EvalScoring.outcomeCounts(detected.compactMap(\.languagePick))). Took \(TextTable.milliseconds(EvalScoring.percentile(times, 0.5))) / \(TextTable.milliseconds(EvalScoring.percentile(times, 0.9))) / \(TextTable.milliseconds(times.max())) ms (median / p90 / max), on top of whisper ms.")
+        }
 
         let asked = clips.filter(\.askedForCorrection)
         if clips.contains(where: { $0.correction != nil }) {

@@ -76,6 +76,12 @@ final class SettingsModel: ObservableObject {
     @Published var speedNote: String?
     @Published var pendingDownload: PendingDownload?
     @Published var modelStatus: ModelStatus = .loading
+    /// The pinned languages as Whisper codes, in order. Empty is Auto.
+    @Published var languages: [String] = []
+    /// Every language Whisper knows, by name.
+    @Published var languageOptions: [LanguageChoice.Option] = []
+    /// The loaded model only knows English, so pinning does nothing.
+    @Published var isEnglishOnlyModel = false
 
     @Published var cleanup: CleanupLevel = .fillers
     /// Why corrections can't run on this Mac, or nil if they can.
@@ -103,6 +109,7 @@ final class SettingsModel: ObservableObject {
     var onChooseSpeed: ((Speed) -> Void)?
     var onConfirmDownload: ((Speed) -> Void)?
     var onTryAgain: (() -> Void)?
+    var onSetLanguages: (([String]) -> Void)?
     var onChooseCleanup: ((CleanupLevel) -> Void)?
     var onSetPillEnabled: ((Bool) -> Void)?
     var onSetHandsFreeEnabled: ((Bool) -> Void)?
@@ -348,6 +355,7 @@ private struct DictationSection: View {
             HandsFreeRow(model: model)
             SpeedRow(model: model)
             ModelStatusRow(model: model)
+            LanguagesRow(model: model)
             CleanupRow(model: model)
         }
     }
@@ -465,6 +473,113 @@ private struct SpeedRow: View {
     }
 }
 
+/// Auto, or the languages the user dictates in. The first is the
+/// fallback when Sunbaba can't tell which of them was spoken.
+private struct LanguagesRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent("Languages") {
+                HStack {
+                    if model.languages.isEmpty {
+                        Text("Auto")
+                            .foregroundStyle(.secondary)
+                    }
+                    Menu("Add") {
+                        ForEach(unpinned) { option in
+                            Button(option.name) { set(model.languages + [option.code]) }
+                        }
+                    }
+                    .fixedSize()
+                    .disabled(model.isEnglishOnlyModel)
+                }
+            }
+            ForEach(Array(model.languages.enumerated()), id: \.element) { index, code in
+                HStack {
+                    Text(name(of: code))
+                    if index == 0, model.languages.count > 1 {
+                        Text("Fallback")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        move(from: index, to: index - 1)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .help("Move up")
+                    .disabled(index == 0)
+                    Button {
+                        move(from: index, to: index + 1)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .help("Move down")
+                    .disabled(index == model.languages.count - 1)
+                    Button {
+                        var languages = model.languages
+                        languages.remove(at: index)
+                        set(languages)
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .help("Remove \(name(of: code))")
+                }
+                .buttonStyle(.borderless)
+                .padding(.leading, 12)
+            }
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var unpinned: [LanguageChoice.Option] {
+        model.languageOptions.filter { !model.languages.contains($0.code) }
+    }
+
+    private func name(of code: String) -> String {
+        model.languageOptions.first { $0.code == code }?.name ?? code
+    }
+
+    private func move(from index: Int, to destination: Int) {
+        guard model.languages.indices.contains(destination) else { return }
+        var languages = model.languages
+        languages.swapAt(index, destination)
+        set(languages)
+    }
+
+    private func set(_ languages: [String]) {
+        model.onSetLanguages?(languages)
+    }
+
+    private var caption: String {
+        if model.isEnglishOnlyModel {
+            return "This speech model only knows English, so every dictation is in English."
+        }
+        let pinned = model.languages
+        var lines: [String]
+        switch pinned.count {
+        case 0:
+            lines = ["Whisper works out the language of each dictation. Add the languages you speak so it only picks one of them."]
+        case 1:
+            lines = ["Every dictation is transcribed in \(name(of: pinned[0]))."]
+        default:
+            let names = LanguageChoice.summary(of: pinned, name: name(of:))
+            lines = ["Each dictation is transcribed in \(names), whichever Whisper hears. If it can't tell, \(name(of: pinned[0]))."]
+        }
+        let withoutCleanup = pinned.filter { FillerLexicon.forLanguage($0) == nil }
+        if !withoutCleanup.isEmpty {
+            let names = LanguageChoice.summary(of: withoutCleanup, name: name(of:))
+            lines.append("Clean up speech has no word list for \(names) yet, so those dictations are pasted as heard.")
+        }
+        return lines.joined(separator: " ")
+    }
+}
+
 private struct CleanupRow: View {
     @ObservedObject var model: SettingsModel
 
@@ -488,7 +603,7 @@ private struct CleanupRow: View {
     }
 
     private var caption: String? {
-        let fillers = "Takes out “um”, “uh” and restarts like “I- I”, and turns “comma” or “full stop” into the mark (English), before pasting."
+        let fillers = "Takes out “um”, “uh” and restarts like “I- I”, and turns “comma” or “full stop” into the mark (English and Hindi), before pasting."
         switch model.cleanup {
         case .off:
             return nil
