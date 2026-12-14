@@ -13,13 +13,13 @@ scripts/test.sh --filter TextEvalTests
 It prints a table like this (and `scripts/test.sh` on its own prints it among the other tests):
 
 ```
-Text eval: 82 of 88 cases right (93%)
+Text eval: 92 of 95 cases right (97%)
   category     cases  right   rate  known gaps
   fillers         16     16   100%  0
-  restarts        11      9    82%  2
+  restarts        14     14   100%  0
   ...
 Known gaps still open:
-  line 31 (restarts): repeated phrases of two or more words aren't collapsed
+  line 105 (hindi): no cleanup when Whisper calls mixed speech Hindi (#41)
 ```
 
 The cases are in [`text/cases.tsv`](text/cases.tsv), one per line, with tab-separated columns:

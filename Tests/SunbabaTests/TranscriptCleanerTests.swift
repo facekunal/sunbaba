@@ -95,6 +95,29 @@ struct TranscriptCleanerTests {
         #expect(cleaned("Um, we- we should, uh, go.") == "We should go.")
     }
 
+    @Test func repeatedPhraseIsCollapsed() {
+        #expect(cleaned("We should we should go.") == "We should go.")
+        #expect(cleaned("I think, I think we should go.") == "I think we should go.")
+        #expect(cleaned("We should we should we should go.") == "We should go.")
+        #expect(cleaned("Okay. We should we should go.") == "Okay. We should go.")
+    }
+
+    @Test func multiWordRestartIsCollapsed() {
+        #expect(cleaned("Can you send- can you send it?") == "Can you send it?")
+        #expect(cleaned("Tell her... tell her I said hi.") == "Tell her I said hi.")
+    }
+
+    @Test func intendedPhraseRepeatsStay() {
+        #expect(cleaned("Thank you, thank you, everyone.") == "Thank you, thank you, everyone.")
+        #expect(cleaned("Come on, come on, we're late.") == "Come on, come on, we're late.")
+        #expect(cleaned("Dear Sam,\nDear Sam, hi") == "Dear Sam,\nDear Sam, hi")
+    }
+
+    @Test func countsRepeatedPhraseWords() {
+        let result = TranscriptCleaner.clean("We should we should go.", language: "en")
+        #expect(result.removedRepeats == 2)
+    }
+
     @Test func countsWhatWasRemoved() {
         let result = TranscriptCleaner.clean("Um, I I think, uh, so.", language: "en")
         #expect(result.text == "I think so.")

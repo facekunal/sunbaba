@@ -30,8 +30,11 @@ restarts	en	It's on Monday— Monday morning.	It's on Monday morning.
 restarts	en	I-I-I don't know.	I don't know.	
 restarts	en	I, I, I think so.	I think so.	
 restarts	en	Um, we- we should, uh, go.	We should go.	
-restarts	en	We should we should go.	We should go.	repeated phrases of two or more words aren't collapsed
-restarts	en	Can you send- can you send it?	Can you send it?	a restart of more than one word isn't collapsed
+restarts	en	We should we should go.	We should go.	
+restarts	en	Can you send- can you send it?	Can you send it?	
+restarts	en	I think, I think we should go.	I think we should go.	
+restarts	en	We should we should we should go.	We should go.	
+restarts	en	Tell her... tell her I said hi.	Tell her I said hi.	
 
 punctuation	en	Hello comma how are you question mark	Hello, how are you?	
 punctuation	en	See you soon full stop	See you soon.	
@@ -48,7 +51,8 @@ punctuation	en	Meet me at 5 p.m. comma then we leave	Meet me at 5 p.m., then we 
 punctuation	en	He said quote I'm tired unquote	He said "I'm tired"	
 punctuation	en	Buy eggs comma milk comma and bread full stop	Buy eggs, milk, and bread.	
 punctuation	en	Um, comma, I think so	I think so	
-punctuation	en	Call me open bracket after six close bracket	Call me (after six)	brackets aren't spoken commands yet
+punctuation	en	Call me open bracket after six close bracket	Call me (after six)	
+punctuation	en	The report open bracket draft close bracket is ready full stop	The report (draft) is ready.	
 
 dictionary	en	Git fetch origin	git fetch origin	
 dictionary	en	Push it to github.	Push it to GitHub.	
@@ -85,6 +89,9 @@ unchanged	en	The code is 1, 1, 2.	The code is 1, 1, 2.
 unchanged	en	Meet me at 3pm  near the station.	Meet me at 3pm  near the station.	
 unchanged	en	Let's meet at 3, no wait, 4 pm.	Let's meet at 3, no wait, 4 pm.	
 unchanged	-	Um, I I think so.	Um, I I think so.	
+unchanged	en	Thank you, thank you, everyone.	Thank you, thank you, everyone.	
+unchanged	en	Come on, come on, we're late.	Come on, come on, we're late.	
+unchanged	en	Open bracket notation is common.	Open bracket notation is common.	
 
 languages	de	Ich glaube, äh, er kommt morgen.	Ich glaube er kommt morgen.	
 languages	de	Die Frau, die die Zeitung liest.	Die Frau, die die Zeitung liest.	

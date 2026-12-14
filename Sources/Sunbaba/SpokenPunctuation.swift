@@ -11,7 +11,8 @@ import Foundation
 /// Like the rest of the cleanup, it's cautious about words that are also
 /// ordinary content. A command right after "a", "the" and the like is left
 /// as a word ("put a comma here", "add an Oxford comma"), "quote" only
-/// counts when an "unquote" closes it, and "period" and "colon" only count
+/// counts when an "unquote" closes it, "open bracket" only when a "close
+/// bracket" does, and "period" and "colon" only count
 /// after a pause ("I'm done, period"), not in "the trial period" or "colon
 /// cancer". "New line" needs a pause on one side, so "new line items" stays.
 enum SpokenPunctuation {
@@ -55,6 +56,8 @@ enum SpokenPunctuation {
         case lineBreak(String)
         case openQuote
         case closeQuote
+        case openBracket
+        case closeBracket
     }
 
     struct Command: Equatable {
@@ -88,9 +91,11 @@ enum SpokenPunctuation {
             }
         }
 
-        // Quotes only count in pairs, so a lone "quote" stays a word.
+        // Quotes and brackets only count in pairs, so a lone "quote" or
+        // "open bracket" stays as words.
         var commands: [Int: Command] = [:]
         var openQuote: (start: Int, command: Command)?
+        var openBracket: (start: Int, command: Command)?
         for item in found {
             switch item.command.kind {
             case .openQuote:
@@ -100,6 +105,14 @@ enum SpokenPunctuation {
                     commands[open.start] = open.command
                     commands[item.start] = item.command
                     openQuote = nil
+                }
+            case .openBracket:
+                if openBracket == nil { openBracket = item }
+            case .closeBracket:
+                if let open = openBracket {
+                    commands[open.start] = open.command
+                    commands[item.start] = item.command
+                    openBracket = nil
                 }
             case .mark, .lineBreak:
                 commands[item.start] = item.command
@@ -146,6 +159,7 @@ enum SpokenPunctuation {
 
         private var pendingSeparator: String?
         private var pendingQuote = false
+        private var pendingBracket = false
         /// "quote unquote" with nothing between quotes the next word: a
         /// "so-called" expert.
         private var quoteNextWordOnly = false
@@ -165,6 +179,10 @@ enum SpokenPunctuation {
 
         mutating func append(_ token: TranscriptToken) {
             var token = token
+            if pendingBracket {
+                token.leading = "(" + token.leading
+                pendingBracket = false
+            }
             if pendingQuote {
                 token.leading = "\"" + token.leading
                 pendingQuote = false
@@ -238,6 +256,30 @@ enum SpokenPunctuation {
                 previous.trailing = previous.trailing.droppingDanglingPunctuation() + "\""
                 // A mark Whisper put after "unquote" goes after the quote:
                 // `"I'm late".`, unless the quote already ended in one.
+                if let after = said.last(where: { ".?!,;:".contains($0) }),
+                   !(previous.endsSentence && ".?!".contains(after)) {
+                    previous.trailing.append(after)
+                }
+                tokens.append(previous)
+                capitalizeNext = previous.endsSentence
+                lowercaseNext = false
+
+            case .openBracket:
+                pendingBracket = true
+
+            case .closeBracket:
+                // "open bracket close bracket" with nothing between adds
+                // nothing.
+                if pendingBracket {
+                    pendingBracket = false
+                    return
+                }
+                guard var previous = tokens.popLast() else { return }
+                // Whisper's comma before "close bracket" was only a pause.
+                previous.trailing = previous.trailing.droppingDanglingPunctuation() + ")"
+                // A mark Whisper put after "close bracket" goes after it:
+                // "(after six).", but its full stop inside the brackets
+                // stays where it is.
                 if let after = said.last(where: { ".?!,;:".contains($0) }),
                    !(previous.endsSentence && ".?!".contains(after)) {
                     previous.trailing.append(after)
@@ -363,6 +405,15 @@ extension SpokenPunctuation {
                 Phrase("end quotes", .closeQuote),
                 Phrase("close quote", .closeQuote),
                 Phrase("close quotes", .closeQuote),
+                Phrase("open bracket", .openBracket),
+                Phrase("open brackets", .openBracket),
+                Phrase("open parenthesis", .openBracket),
+                Phrase("open paren", .openBracket),
+                Phrase("close bracket", .closeBracket),
+                Phrase("close brackets", .closeBracket),
+                Phrase("close parenthesis", .closeBracket),
+                Phrase("close paren", .closeBracket),
+                Phrase("end bracket", .closeBracket),
             ],
         ]
     }
