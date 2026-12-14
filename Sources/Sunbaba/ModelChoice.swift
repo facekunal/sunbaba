@@ -183,6 +183,9 @@ struct Preferences {
     static let speedKey = "transcription.speed"
     static let pillKey = "indicator.enabled"
     static let cleanupKey = "cleanup.level"
+    static let nearMissesKey = "dictionary.nearMisses"
+    static let soundAlikesKey = "dictionary.appleModelHints"
+    static let whisperHintsKey = "dictionary.whisperHints"
 
     var defaults: UserDefaults = .standard
 
@@ -202,5 +205,24 @@ struct Preferences {
     var cleanup: CleanupLevel {
         get { defaults.string(forKey: Self.cleanupKey).flatMap(CleanupLevel.init(rawValue:)) ?? .fillers }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.cleanupKey) }
+    }
+
+    /// Dictionary words spelt almost right are fixed. Off unless turned on.
+    var fixesNearMisses: Bool {
+        get { defaults.bool(forKey: Self.nearMissesKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.nearMissesKey) }
+    }
+
+    /// Apple's model judges dictionary sound-alikes. Off unless turned on.
+    var asksAboutSoundAlikes: Bool {
+        get { defaults.bool(forKey: Self.soundAlikesKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.soundAlikesKey) }
+    }
+
+    /// Dictionary words are given to Whisper as a prompt. Off unless
+    /// turned on, until it's been measured.
+    var givesWhisperHints: Bool {
+        get { defaults.bool(forKey: Self.whisperHintsKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.whisperHintsKey) }
     }
 }

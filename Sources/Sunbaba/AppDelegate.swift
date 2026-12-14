@@ -13,6 +13,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = SettingsModel()
     private lazy var settingsWindow = SettingsWindowController(model: settings)
     private let recorder = ShortcutRecorderController()
+    private let dictionaryStore = PersonalDictionaryStore()
+    private var dictionary = PersonalDictionary()
+    private var dictionaryCorrector = DictionaryCorrector(words: [])
+    private var nearMissMatcher = NearMissMatcher(words: [])
+    /// The dictionary file is there but couldn't be read, so it's neither
+    /// used nor saved over.
+    private var isDictionaryLocked = false
 
     /// Numbers of the dictations recorded but not yet pasted. More than one
     /// can be in flight if the key is pressed again while the last is
@@ -52,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pill.level = { [weak self] in self?.audioCapture.voiceLevel ?? 0 }
         pill.isEnabled = preferences.isPillEnabled
 
+        loadDictionary()
         connectSettings()
 
         // Accessibility sends no change notification, so check again
@@ -101,6 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // Load the language model while the user speaks.
                     let corrector = self.corrector
                     Task { await corrector.prewarm() }
+                }
+                if self.preferences.asksAboutSoundAlikes, !self.nearMissMatcher.isEmpty {
+                    let corrector = self.corrector
+                    Task { await corrector.prewarmSoundAlikes() }
                 }
                 self.updateIndicator()
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
@@ -161,7 +173,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 timings.transcribed = .now
                 // Only lengths are logged, never the text.
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(transcript.text.count, privacy: .public) characters")
-                let text = await self.cleanUp(transcript)
+                let cleaned = await self.cleanUp(transcript)
+                let text = await self.applyDictionary(cleaned, language: transcript.language)
                 timings.cleaned = .now
                 if !text.isEmpty {
                     timings.placed = await self.insert(text, dictation: number)
@@ -210,6 +223,100 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Log.transcription.info("Correction pass unavailable: \(reason, privacy: .public)")
         }
         return text
+    }
+
+    /// Writes the words in the personal dictionary the way the user writes
+    /// them, and, where turned on, fixes words that sound like them. Runs
+    /// last, whatever Clean up speech is set to, so the user's form is
+    /// what's pasted.
+    private func applyDictionary(_ text: String, language: String?) async -> String {
+        guard !dictionaryCorrector.isEmpty, !text.isEmpty else { return text }
+        let exact = dictionaryCorrector.apply(text)
+        // Only counts are logged, never the words.
+        Log.transcription.info("Dictionary changed \(exact.replaced, privacy: .public) words or phrases")
+
+        let fixesNearMisses = preferences.fixesNearMisses
+        let asksModel = preferences.asksAboutSoundAlikes
+        guard fixesNearMisses || asksModel, !nearMissMatcher.isEmpty else { return exact.text }
+        let candidates = nearMissMatcher.candidates(in: exact.text) { word in
+            SpellCheck.isKnownWord(word, language: language)
+        }
+        guard !candidates.isEmpty else { return exact.text }
+
+        var chosen = fixesNearMisses ? candidates.filter(\.isClose) : []
+        let unsure = candidates.filter { !chosen.contains($0) }
+        if asksModel, !unsure.isEmpty {
+            let started = ContinuousClock.now
+            let outcome = await corrector.chooseSoundAlikes(in: exact.text, candidates: unsure, language: language)
+            let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
+            switch outcome {
+            case .chosen(let picked):
+                chosen += unsure.indices.filter { picked.contains($0) }.map { unsure[$0] }
+                Log.transcription.info("Sound-alike check picked \(picked.count, privacy: .public) of \(unsure.count, privacy: .public) in \(elapsed, privacy: .public) ms")
+            case .timedOut:
+                Log.transcription.info("Sound-alike check gave up after \(elapsed, privacy: .public) ms")
+            case .unavailable(let reason):
+                Log.transcription.info("Sound-alike check unavailable: \(reason, privacy: .public)")
+            }
+        }
+        Log.transcription.info("Dictionary fixed \(chosen.count, privacy: .public) near misses of \(candidates.count, privacy: .public) found")
+        return NearMissMatcher.apply(chosen, to: exact.text)
+    }
+
+    // MARK: - Personal dictionary
+
+    private func loadDictionary() {
+        do {
+            dictionary = try dictionaryStore.load()
+            isDictionaryLocked = false
+            settings.dictionaryError = nil
+        } catch {
+            Log.transcription.error("Couldn't read the personal dictionary: \(String(describing: error), privacy: .public)")
+            isDictionaryLocked = true
+            settings.dictionaryError = "Couldn’t read your dictionary file, so it isn’t used. It’s left as it was, in ~/Library/Application Support/Sunbaba/Dictionary.json."
+        }
+        dictionaryChanged()
+    }
+
+    /// Makes `change` to the dictionary and saves it. Returns why it
+    /// wasn't made, or nil.
+    private func editDictionary(_ change: (inout PersonalDictionary) throws -> Void) -> String? {
+        guard !isDictionaryLocked else { return settings.dictionaryError }
+        var edited = dictionary
+        do {
+            try change(&edited)
+        } catch let error as PersonalDictionary.EditError {
+            return error.message
+        } catch {
+            return error.localizedDescription
+        }
+        guard edited != dictionary else { return nil }
+        dictionary = edited
+        do {
+            try dictionaryStore.save(edited)
+            settings.dictionaryError = nil
+        } catch {
+            Log.transcription.error("Couldn't save the personal dictionary: \(String(describing: error), privacy: .public)")
+            settings.dictionaryError = "Couldn’t save your dictionary, so this change lasts only until Sunbaba quits: \(error.localizedDescription)"
+        }
+        dictionaryChanged()
+        return nil
+    }
+
+    private func dictionaryChanged() {
+        let words = isDictionaryLocked ? [] : dictionary.enabledWords
+        dictionaryCorrector = DictionaryCorrector(words: words)
+        nearMissMatcher = NearMissMatcher(words: words)
+        settings.dictionaryEntries = dictionary.entries
+        settings.isDictionaryLocked = isDictionaryLocked
+        updateWhisperPrompt()
+    }
+
+    /// Gives Whisper the dictionary words as a prompt, or none.
+    private func updateWhisperPrompt() {
+        let words = preferences.givesWhisperHints && !isDictionaryLocked ? dictionary.enabledWords : []
+        let transcriber = self.transcriber
+        Task { await transcriber.setPromptWords(words) }
     }
 
     /// Removes a dictation from the ones in flight. Called as soon as its
@@ -473,6 +580,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await PermissionRequester.request(permission)
                 self?.refreshPermissions()
             }
+        }
+        settings.onAddWord = { [weak self] word in
+            self?.editDictionary { _ = try $0.add(word) }
+        }
+        settings.onRenameWord = { [weak self] id, word in
+            self?.editDictionary { try $0.rename(id, to: word) }
+        }
+        settings.onSetWordEnabled = { [weak self] id, isEnabled in
+            _ = self?.editDictionary { $0.setEnabled(id, isEnabled) }
+        }
+        settings.onRemoveWord = { [weak self] id in
+            _ = self?.editDictionary { $0.remove(id) }
+        }
+        settings.fixesNearMisses = preferences.fixesNearMisses
+        settings.asksAboutSoundAlikes = preferences.asksAboutSoundAlikes
+        settings.givesWhisperHints = preferences.givesWhisperHints
+        settings.onSetFixesNearMisses = { [weak self] isOn in
+            guard let self else { return }
+            self.preferences.fixesNearMisses = isOn
+            self.settings.fixesNearMisses = isOn
+        }
+        settings.onSetAsksAboutSoundAlikes = { [weak self] isOn in
+            guard let self else { return }
+            self.preferences.asksAboutSoundAlikes = isOn
+            self.settings.asksAboutSoundAlikes = isOn
+        }
+        settings.onSetGivesWhisperHints = { [weak self] isOn in
+            guard let self else { return }
+            self.preferences.givesWhisperHints = isOn
+            self.settings.givesWhisperHints = isOn
+            self.updateWhisperPrompt()
         }
         settings.onOpenKeyboardSettings = {
             if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {

@@ -92,6 +92,29 @@ Corrections, on macOS 26 or later with Apple Intelligence on, and **Clean up spe
 - [ ] The log shows "Correction pass removed … words in … ms". Note the times; if many say "gave up after", try `defaults write com.facekunal.sunbaba cleanup.correctionBudgetMilliseconds 800` and note whether corrections then work.
 - [ ] The latency line's `clean` step for a correction is about: <ms>.
 
+## 4c. Personal dictionary
+
+Open the window, click **Edit Words…** under Dictionary, and add `git`, `GitHub`, `macOS` and `Kunal` (or a name of your own that Whisper capitalises differently).
+
+- [ ] Adding `github` after `GitHub` says it's already there. Adding a blank line or only punctuation is refused.
+- [ ] Dictate "Git fetch origin then push to GitHub": it pastes as "git fetch origin then push to GitHub".
+- [ ] Dictate "My digit is on macOS": "digit" is unchanged and "macOS" has your casing.
+- [ ] Switch `git` off: "Git fetch origin" pastes with Whisper's "Git" again. Switch it back on.
+- [ ] Rename `Kunal` to `KUNAL` in the list, press Return, and dictate the name: it pastes in capitals. Rename it back.
+- [ ] With Clean up speech set to Off, `git` still applies.
+- [ ] Quit and reopen Sunbaba: the words and their switches are still there, in `~/Library/Application Support/Sunbaba/Dictionary.json`.
+- [ ] The log shows "Dictionary changed … words or phrases", with no words from the dictation or the list.
+- [ ] Delete a word with its trash button; search finds words whatever their case.
+
+Add `Kubernetes` and `Sunbaba` to the list. The three switches under it start off.
+
+- [ ] With all three off, "Ask Kunel about it" pastes as heard.
+- [ ] Turn on **Fix near misses**. "Ask Kunel about it" pastes as "Ask Kunal about it", and "push to get hub" as "push to GitHub". "Take a rest" and "that was slick" stay as they are, even with `Rust` and `Slack` added. The log shows "Dictionary fixed … near misses of … found".
+- [ ] Turn on **Ask Apple's model about sound-alikes** (macOS 26 with Apple Intelligence). Dictate "deploy it on Cooper Netties" (or however Whisper mishears Kubernetes for you): it pastes "Kubernetes". "I need to take a rest" still pastes "rest" with `Rust` listed. The log shows "Sound-alike check picked … of … in … ms". Note the times; they should stay under about 400 ms. On a Mac without Apple Intelligence, the switch's caption says why and dictation still works.
+- [ ] Turn on **Give your words to Whisper**. Each dictation logs "Prompted Whisper with … tokens of dictionary words". Dictate a sentence with a hard word from your list a few times, with the switch on and off, and note whether it's heard right more often.
+- [ ] With Whisper hints on, tap the shortcut without speaking, and record two seconds of silence: no dictionary words should be pasted. Note how often they are, if at all.
+- [ ] With Whisper hints on, run section 5's 10-second latency check and compare the transcribe step with hints off.
+
 ## 5. Latency on a 10-second clip
 
 1. In Terminal, show only timings: `log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'`.
