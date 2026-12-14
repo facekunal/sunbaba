@@ -33,6 +33,9 @@ enum AudioEval {
         do {
             options = try AudioEvalOptions.parse(arguments)
             folder = try ClipFolder(URL(fileURLWithPath: options.folder))
+        } catch is AudioEvalOptions.HelpRequested {
+            print(AudioEvalOptions.usage)
+            return 0
         } catch {
             printError("\(error)")
             return 2
@@ -425,20 +428,33 @@ struct RunResult: Codable {
             if asked.isEmpty {
                 lines.append("Correction pass: no clip had a phrase like \"no wait\" or \"I mean\", so Apple's model wasn't asked.")
             } else {
-                var outcomes: [String: Int] = [:]
-                for clip in asked { outcomes[clip.correction ?? "", default: 0] += 1 }
-                let outcomeText = outcomes.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
-                let times = asked.compactMap(\.correctionMilliseconds)
-                lines.append("Correction pass (time allowed \(TextTable.milliseconds(correctionBudgetMilliseconds)) ms): asked on \(asked.count) of \(clips.count) clips: \(outcomeText). "
-                             + "Took \(TextTable.milliseconds(EvalScoring.percentile(times, 0.5))) / \(TextTable.milliseconds(EvalScoring.percentile(times, 0.9))) / \(TextTable.milliseconds(times.max())) ms (median / p90 / max).")
+                let outcomes = asked.compactMap(\.correction)
+                var line = "Correction pass (time allowed \(TextTable.milliseconds(correctionBudgetMilliseconds)) ms): asked on \(asked.count) of \(clips.count) clips: \(EvalScoring.outcomeCounts(outcomes))."
+                let reasons = EvalScoring.unavailableReasons(outcomes)
+                if !reasons.isEmpty { line += " Unavailable because: \(reasons.joined(separator: "; "))." }
+                // Only answers and time-outs have a time worth reading.
+                let times = asked.filter { !EvalScoring.isUnavailable($0.correction) }.compactMap(\.correctionMilliseconds)
+                if times.isEmpty {
+                    line += " Apple's model never ran, so there are no times."
+                } else {
+                    line += " Took \(TextTable.milliseconds(EvalScoring.percentile(times, 0.5))) / \(TextTable.milliseconds(EvalScoring.percentile(times, 0.9))) / \(TextTable.milliseconds(times.max())) ms (median / p90 / max)."
+                }
+                lines.append(line)
             }
         }
         let soundAlikes = clips.filter { $0.soundAlike != nil }
         if !soundAlikes.isEmpty {
-            let times = soundAlikes.compactMap(\.soundAlikeMilliseconds)
-            let timedOut = soundAlikes.filter { $0.soundAlike == "timed out" }.count
-            lines.append("Sound-alike check: asked on \(soundAlikes.count) clips, \(timedOut) timed out. "
-                         + "Took \(TextTable.milliseconds(EvalScoring.percentile(times, 0.5))) / \(TextTable.milliseconds(times.max())) ms (median / max).")
+            let outcomes = soundAlikes.compactMap(\.soundAlike)
+            var line = "Sound-alike check: asked on \(soundAlikes.count) clips: \(EvalScoring.outcomeCounts(outcomes))."
+            let reasons = EvalScoring.unavailableReasons(outcomes)
+            if !reasons.isEmpty { line += " Unavailable because: \(reasons.joined(separator: "; "))." }
+            let times = soundAlikes.filter { !EvalScoring.isUnavailable($0.soundAlike) }.compactMap(\.soundAlikeMilliseconds)
+            if times.isEmpty {
+                line += " Apple's model never ran, so there are no times."
+            } else {
+                line += " Took \(TextTable.milliseconds(EvalScoring.percentile(times, 0.5))) / \(TextTable.milliseconds(times.max())) ms (median / max)."
+            }
+            lines.append(line)
         }
         return lines
     }
@@ -447,15 +463,14 @@ struct RunResult: Codable {
     static func comparisonTable(_ runs: [RunResult]) -> String {
         var table = TextTable(
             ["setup", "WER heard", "WER pasted", "exact", "dict words", "boosted",
-             "whisper ms med/p90", "total ms med/p90", "corrections timed out"],
+             "whisper ms med/p90", "total ms med/p90", "correction pass"],
             rightAligned: [1, 2]
         )
         for run in runs {
             let row = summaryRow(run.setup, run.clips)
             let asked = run.clips.filter(\.askedForCorrection)
-            let timedOut = asked.filter { $0.correction == "timed out" }.count
             table.add([row[0], row[2], row[3], row[4], row[5], row[6], row[8], row[9],
-                       asked.isEmpty ? "-" : "\(timedOut) of \(asked.count)"])
+                       asked.isEmpty ? "-" : EvalScoring.outcomeCounts(asked.compactMap(\.correction))])
         }
         return table.text
     }

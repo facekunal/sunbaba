@@ -120,6 +120,36 @@ enum EvalScoring {
         character.isLetter || character.isNumber
     }
 
+    /// How a step's answers went, most common first, such as "2 unavailable"
+    /// or "1 corrected, 1 timed out". The reason after a colon is left off,
+    /// so "unavailable: Apple Intelligence is off" counts as "unavailable".
+    static func outcomeCounts(_ outcomes: [String]) -> String {
+        var counts: [String: Int] = [:]
+        for outcome in outcomes {
+            let kind = outcome.split(separator: ":", maxSplits: 1).first.map(String.init) ?? outcome
+            counts[kind, default: 0] += 1
+        }
+        return counts
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .map { "\($0.value) \($0.key)" }
+            .joined(separator: ", ")
+    }
+
+    /// Whether an outcome means the model never ran, so it has no time.
+    static func isUnavailable(_ outcome: String?) -> Bool {
+        outcome?.hasPrefix("unavailable") == true
+    }
+
+    /// The reasons given for "unavailable: …" outcomes, each once.
+    static func unavailableReasons(_ outcomes: [String]) -> [String] {
+        var reasons: [String] = []
+        for outcome in outcomes where outcome.hasPrefix("unavailable: ") {
+            let reason = String(outcome.dropFirst("unavailable: ".count))
+            if !reasons.contains(reason) { reasons.append(reason) }
+        }
+        return reasons
+    }
+
     /// The value `fraction` of the way up `values` (0.5 for the median),
     /// or nil for none.
     static func percentile(_ values: [Double], _ fraction: Double) -> Double? {

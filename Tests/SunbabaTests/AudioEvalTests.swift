@@ -5,6 +5,16 @@ import Testing
 /// The parts of the audio eval that need no audio: scoring, options and
 /// reading the clip folder.
 struct EvalScoringTests {
+    @Test func outcomesAreCountedWithoutReasons() {
+        let outcomes = ["unavailable: Apple Intelligence is off", "unavailable: Apple Intelligence is off"]
+        #expect(EvalScoring.outcomeCounts(outcomes) == "2 unavailable")
+        #expect(EvalScoring.unavailableReasons(outcomes) == ["Apple Intelligence is off"])
+        #expect(EvalScoring.outcomeCounts(["timed out", "corrected", "corrected"]) == "2 corrected, 1 timed out")
+        #expect(EvalScoring.isUnavailable("unavailable: off"))
+        #expect(!EvalScoring.isUnavailable("timed out"))
+        #expect(!EvalScoring.isUnavailable(nil))
+    }
+
     @Test func wordErrorRateCountsSwapsDropsAndAdds() {
         let perfect = EvalScoring.wordErrors("Meet at four.", reference: "meet at four")
         #expect(perfect == .init(errors: 0, referenceWords: 3))
@@ -115,6 +125,11 @@ struct AudioEvalOptionsTests {
         #expect(throws: AudioEvalOptions.UsageError.self) { try AudioEvalOptions.parse(["c", "--correction-budget", "soon"]) }
         #expect(throws: AudioEvalOptions.UsageError.self) { try AudioEvalOptions.parse(["c", "d"]) }
         #expect(throws: AudioEvalOptions.UsageError.self) { try AudioEvalOptions.parse(["c", "--fast"]) }
+    }
+
+    @Test func helpIsNotAMistake() {
+        #expect(throws: AudioEvalOptions.HelpRequested()) { try AudioEvalOptions.parse(["--help"]) }
+        #expect(throws: AudioEvalOptions.HelpRequested()) { try AudioEvalOptions.parse(["clips", "-h"]) }
     }
 
     @Test func setupsDescribeThemselves() {

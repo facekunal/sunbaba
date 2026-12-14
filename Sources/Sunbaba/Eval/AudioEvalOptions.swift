@@ -41,6 +41,9 @@ struct AudioEvalOptions: Equatable {
         let description: String
     }
 
+    /// --help: print the usage and exit without an error.
+    struct HelpRequested: Error, Equatable {}
+
     var folder: String
     var models: [Model] = [.speed(.auto)]
     var boost: [Bool] = [true]
@@ -151,7 +154,7 @@ struct AudioEvalOptions: Equatable {
             case "--json":
                 options.jsonPath = try value(for: argument)
             case "--help", "-h":
-                throw UsageError(description: usage)
+                throw HelpRequested()
             default:
                 if argument.hasPrefix("-") {
                     throw UsageError(description: "Unknown option \(argument).\n\n\(usage)")
