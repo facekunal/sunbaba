@@ -124,6 +124,25 @@ struct SpokenPunctuationTests {
         #expect(punctuated("Hello comma there", nil) == "Hello comma there")
     }
 
+    @Test func hindiCommandsInDevanagari() {
+        #expect(punctuated("मैं कल आऊँगा कॉमा फिर बात करेंगे", "hi") == "मैं कल आऊँगा, फिर बात करेंगे")
+        #expect(punctuated("कल मिलते हैं फुल स्टॉप", "hi") == "कल मिलते हैं।")
+        #expect(punctuated("क्या तुम आओगे क्वेश्चन मार्क", "hi") == "क्या तुम आओगे?")
+        #expect(punctuated("नमस्ते, नई लाइन कल मिलते हैं", "hi") == "नमस्ते,\nकल मिलते हैं")
+    }
+
+    @Test func hindiSpokenFullStopReplacesWhispersDanda() {
+        #expect(punctuated("ठीक है। फुल स्टॉप", "hi") == "ठीक है।")
+    }
+
+    @Test func englishCommandsCountInHindi() {
+        #expect(punctuated("Kal aaunga comma phir baat karenge", "hi") == "Kal aaunga, phir baat karenge")
+    }
+
+    @Test func hindiCommandAfterEkIsAWord() {
+        #expect(punctuated("यहाँ एक कॉमा लगाओ", "hi") == "यहाँ एक कॉमा लगाओ")
+    }
+
     @Test func countsTheCommands() {
         #expect(SpokenPunctuation.apply("Hi comma there full stop", language: "en").replaced == 2)
         #expect(SpokenPunctuation.apply("Nothing here", language: "en").replaced == 0)
