@@ -122,8 +122,14 @@ enum TranscriptCleaner {
                 capitalizeNext = true
             } else if !token.trailing.isEmpty, var previous = kept.popLast() {
                 // The word sat between commas or dashes:
-                // "send it, uh, today" -> "send it today".
-                previous.trailing = previous.trailing.droppingSoftPunctuation()
+                // "send it, uh, today" -> "send it today". But a comma that
+                // closes a list item or an aside opened by an earlier comma
+                // stays: "milk, eggs, um, bread" -> "milk, eggs, bread",
+                // "is, like, um, about" -> "is, like, about".
+                let closesEarlierComma = previous.trailing == "," && kept.last?.trailing.hasSuffix(",") == true
+                if !closesEarlierComma {
+                    previous.trailing = previous.trailing.droppingSoftPunctuation()
+                }
                 kept.append(previous)
             }
         }

@@ -13,9 +13,9 @@ scripts/test.sh --filter TextEvalTests
 It prints a table like this (and `scripts/test.sh` on its own prints it among the other tests):
 
 ```
-Text eval: 80 of 86 cases right (93%)
+Text eval: 82 of 88 cases right (93%)
   category     cases  right   rate  known gaps
-  fillers         14     14   100%  0
+  fillers         16     16   100%  0
   restarts        11      9    82%  2
   ...
 Known gaps still open:

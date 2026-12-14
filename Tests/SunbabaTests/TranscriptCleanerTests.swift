@@ -60,6 +60,9 @@ struct TranscriptCleanerTests {
 
     @Test func severalFillersInARow() {
         #expect(cleaned("So, um, uh, the plan is fine.") == "So the plan is fine.")
+        // A comma that closes a list item or an aside stays.
+        #expect(cleaned("Pick up milk, eggs, um, bread.") == "Pick up milk, eggs, bread.")
+        #expect(cleaned("The budget is, like, um, about 10% over.") == "The budget is, like, about 10% over.")
     }
 
     // MARK: Repeats

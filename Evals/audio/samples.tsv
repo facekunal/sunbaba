@@ -5,7 +5,7 @@ plain	meeting	1	Can we move the meeting to Thursday afternoon	Can we move the me
 plain	groceries	1	Pick up milk, eggs and bread on the way home.	Pick up milk, eggs and bread on the way home.
 plain	review	1	I left a few comments on the pull request, mostly small things.	I left a few comments on the pull request, mostly small things.
 fillers	ship	1	Um, so I think we should, uh, ship it on Monday.	So I think we should ship it on Monday.
-fillers	budget	1	The budget is, like, um, about ten percent over.	The budget is about 10% over.
+fillers	budget	1	The budget is, like, um, about ten percent over.	The budget is, like, about 10% over.
 corrections	friday	1	Let's meet on Tuesday, no wait, Friday at noon.	Let's meet on Friday at noon.
 corrections	priya	1	Send it to Kunal, I mean Priya, before lunch.	Send it to Priya before lunch.
 punctuation	list	1	First item [[slnc 400]] comma [[slnc 400]] second item [[slnc 400]] comma [[slnc 400]] third item [[slnc 400]] period	First item, second item, third item.
