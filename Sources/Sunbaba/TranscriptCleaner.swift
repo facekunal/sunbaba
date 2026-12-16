@@ -102,10 +102,12 @@ enum TranscriptCleaner {
             // Only a capital straight after a full stop that's taken out
             // starts a new sentence: "great, um. Then". In "tomorrow. No
             // wait, Tuesday." the sentence carries on, and the capital is
-            // a name's.
+            // a name's. Scripts without capitals, such as Devanagari,
+            // can't show this, so there the full stop decides.
             let nextIndex = ((index + 1)..<tokens.count).first { !removed[$0] }
             let newSentenceFollows = nextIndex.map {
-                tokens[$0 - 1].endsSentence && tokens[$0].core.first?.isUppercase == true
+                guard tokens[$0 - 1].endsSentence, let first = tokens[$0].core.first else { return false }
+                return first.isUppercase || (first.isLetter && !first.isCased)
             } ?? true
             // Punctuation before a line break belongs to that line: "Dear
             // Sam," stays as it is when the next line starts with "um".
@@ -387,6 +389,21 @@ struct FillerLexicon {
                 "en fait", "enfin", "non non",
             ]
         ),
+        // Hindi as Whisper writes it: in Devanagari, or in Latin letters
+        // for mixed Hindi and English, which it often labels Hindi too, so
+        // the English hesitation sounds count. "हम" ("we") and "अब"
+        // ("now") are words, so only the drawn-out "हम्म" is a filler.
+        "hi": FillerLexicon(
+            fillers: [
+                "um", "umm", "uh", "uhh", "uhm", "erm", "hm", "hmm",
+                "उम", "उम्म", "अम्म", "अं", "हम्म", "ह्म्म",
+            ],
+            stutterWords: ["मैं", "मैंने", "हम", "i", "the", "a", "to", "and"],
+            correctionCues: [
+                "नहीं रुको", "रुको", "मेरा मतलब", "मतलब", "सॉरी", "नहीं नहीं",
+                "no wait", "sorry", "i mean", "actually", "scratch that", "nahi nahi", "matlab",
+            ]
+        ),
         "es": FillerLexicon(
             fillers: ["eh", "ehh", "ehm", "em", "mmm"],
             stutterWords: ["yo", "el", "y", "un", "una"],
@@ -469,10 +486,11 @@ struct TranscriptToken {
         trailing = String(characters[end...])
     }
 
-    /// Ends with ".", "?" or "!", but not an ellipsis.
+    /// Ends with ".", "?", "!" or the Devanagari danda "।", but not an
+    /// ellipsis.
     var endsSentence: Bool {
         let end = trailing.trimmingCharacters(in: CharacterSet(charactersIn: "\"'”’)]"))
-        if end.hasSuffix("?") || end.hasSuffix("!") { return true }
+        if end.hasSuffix("?") || end.hasSuffix("!") || end.hasSuffix("।") { return true }
         return end.hasSuffix(".") && !end.hasSuffix("..")
     }
 
@@ -481,6 +499,7 @@ struct TranscriptToken {
         guard endsSentence else { return nil }
         if trailing.contains("?") { return "?" }
         if trailing.contains("!") { return "!" }
+        if trailing.contains("।") { return "।" }
         return "."
     }
 
@@ -497,6 +516,9 @@ struct TranscriptToken {
 
 extension Character {
     var isWordCharacter: Bool { isLetter || isNumber }
+    /// Whether this is a letter from a script with capitals, unlike
+    /// Devanagari.
+    var isCased: Bool { isUppercase || isLowercase }
 }
 
 extension String {

@@ -181,6 +181,33 @@ struct TranscriptCleanerTests {
         #expect(cleaned("Eh, vamos mañana.", "es") == "Vamos mañana.")
     }
 
+    @Test func hindiFillersGoInBothScripts() {
+        #expect(cleaned("मुझे कल, उम्म, ऑफिस जाना है।", "hi") == "मुझे कल ऑफिस जाना है।")
+        #expect(cleaned("Kal meeting hai, um, 4 baje.", "hi") == "Kal meeting hai 4 baje.")
+        #expect(cleaned("हम्म, ठीक है।", "hi") == "ठीक है।")
+    }
+
+    @Test func hindiDandaEndsASentence() {
+        #expect(cleaned("मीटिंग अच्छी थी, उम्म।", "hi") == "मीटिंग अच्छी थी।")
+        #expect(cleaned("मीटिंग अच्छी थी, उम्म। फिर हम गए।", "hi") == "मीटिंग अच्छी थी। फिर हम गए।")
+    }
+
+    @Test func hindiWordsThatLookLikeFillersStay() {
+        #expect(cleaned("हम कल चलेंगे।", "hi") == "हम कल चलेंगे।")
+        #expect(cleaned("मैं धीरे धीरे चलूँगा।", "hi") == "मैं धीरे धीरे चलूँगा।")
+    }
+
+    @Test func hindiStumblesGo() {
+        #expect(cleaned("मैं मैं कल आऊँगा।", "hi") == "मैं कल आऊँगा।")
+    }
+
+    @Test func hindiCorrectionPhrasesAreNoticed() {
+        let hindi = FillerLexicon.forLanguage("hi")!
+        #expect(hindi.mightHoldCorrection("तीन बजे, मेरा मतलब चार बजे।"))
+        #expect(hindi.mightHoldCorrection("Teen baje, sorry, chaar baje."))
+        #expect(!hindi.mightHoldCorrection("कल मिलते हैं।"))
+    }
+
     @Test func regionalLanguageCodesUseTheBaseList() {
         #expect(FillerLexicon.forLanguage("en-GB") != nil)
         #expect(FillerLexicon.forLanguage("EN") != nil)

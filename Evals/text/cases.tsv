@@ -102,6 +102,17 @@ languages	es	Hola comma qué tal	Hola comma qué tal
 
 hindi	hi	मैं कल ऑफिस आऊँगा।	मैं कल ऑफिस आऊँगा।	
 hindi	en	Kal meeting hai, um, 4 baje.	Kal meeting hai 4 baje.	
-hindi	hi	Kal meeting hai, um, 4 baje.	Kal meeting hai 4 baje.	no cleanup when Whisper calls mixed speech Hindi (#41)
-hindi	hi	मुझे कल, उम्म, ऑफिस जाना है।	मुझे कल ऑफिस जाना है।	no Hindi filler list yet (#41)
-hindi	hi	मैं कल आऊँगा कॉमा फिर बात करेंगे	मैं कल आऊँगा, फिर बात करेंगे	spoken punctuation is English only (#41)
+hindi	hi	Kal meeting hai, um, 4 baje.	Kal meeting hai 4 baje.	
+hindi	hi	मुझे कल, उम्म, ऑफिस जाना है।	मुझे कल ऑफिस जाना है।	
+hindi	hi	मैं कल आऊँगा कॉमा फिर बात करेंगे	मैं कल आऊँगा, फिर बात करेंगे	
+hindi	hi	मैं मैं कल आऊँगा।	मैं कल आऊँगा।	
+hindi	hi	मीटिंग अच्छी थी, उम्म।	मीटिंग अच्छी थी।	
+hindi	hi	हम्म, ठीक है।	ठीक है।	
+hindi	hi	कल मिलते हैं फुल स्टॉप	कल मिलते हैं।	
+hindi	hi	क्या तुम आओगे क्वेश्चन मार्क	क्या तुम आओगे?	
+hindi	hi	नमस्ते, नई लाइन कल मिलते हैं	नमस्ते,\nकल मिलते हैं	
+hindi	hi	Kal aaunga comma phir baat karenge	Kal aaunga, phir baat karenge	
+hindi	hi	Uh, main kal aaunga.	Main kal aaunga.	
+hindi	hi	हम कल चलेंगे।	हम कल चलेंगे।	
+hindi	hi	मैं धीरे धीरे चलूँगा।	मैं धीरे धीरे चलूँगा।	
+hindi	hi	यहाँ एक कॉमा लगाओ	यहाँ एक कॉमा लगाओ	

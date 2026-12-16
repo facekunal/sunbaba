@@ -215,7 +215,7 @@ enum SpokenPunctuation {
                 // A mark said before any words has nothing to follow.
                 guard var previous = tokens.popLast() else { return }
                 let index = tokens.count
-                let guessEndedSentence = previous.endsSentence || said.contains(where: { ".?!".contains($0) })
+                let guessEndedSentence = previous.endsSentence || said.contains(where: { ".?!।".contains($0) })
                 if spokenMarkAt.contains(index) {
                     previous.trailing += mark
                 } else {
@@ -232,7 +232,7 @@ enum SpokenPunctuation {
                 }
                 tokens.append(previous)
                 spokenMarkAt.insert(index)
-                let endsSentence = ".?!".contains(mark)
+                let endsSentence = ".?!।".contains(mark)
                 capitalizeNext = endsSentence
                 lowercaseNext = !endsSentence && guessEndedSentence
 
@@ -367,6 +367,8 @@ extension SpokenPunctuation {
         static let determiners: Set<String> = [
             "a", "an", "the", "this", "these", "those", "my", "your", "his", "her", "its", "our",
             "their", "every", "each", "another",
+            // Hindi "a", as in "यहाँ एक कॉमा लगाओ".
+            "एक", "ek",
         ]
 
         /// Words that can sit between a determiner and a command that's
@@ -377,11 +379,35 @@ extension SpokenPunctuation {
             "tiny", "proper", "simple", "quick", "sudden", "abrupt", "whole", "same", "other",
         ]
 
-        // English only for now. Other languages say these differently
+        // English and Hindi for now. Other languages say these differently
         // ("virgule", "Komma") and some of those words are common content
         // ("point", "Punkt"), so each needs its own careful list.
         private static let phrases: [String: [Phrase]] = [
-            "en": [
+            "en": english,
+            // People who speak Hindi often say the English words, and
+            // Whisper writes them in Latin letters or in Devanagari, so
+            // both count. A full stop said in Devanagari is the danda.
+            "hi": english + [
+                Phrase("कॉमा", .mark(",")),
+                Phrase("अल्पविराम", .mark(",")),
+                Phrase("फुल स्टॉप", .mark("।")),
+                Phrase("फ़ुल स्टॉप", .mark("।")),
+                Phrase("फुलस्टॉप", .mark("।")),
+                Phrase("पूर्ण विराम", .mark("।")),
+                Phrase("पूर्णविराम", .mark("।")),
+                Phrase("क्वेश्चन मार्क", .mark("?")),
+                Phrase("प्रश्नवाचक चिह्न", .mark("?")),
+                Phrase("एक्सक्लेमेशन मार्क", .mark("!")),
+                Phrase("कोलन", .mark(":"), pause: .before),
+                Phrase("सेमीकोलन", .mark(";")),
+                Phrase("न्यू लाइन", .lineBreak("\n"), pause: .beforeOrAfter),
+                Phrase("नई लाइन", .lineBreak("\n"), pause: .beforeOrAfter),
+                Phrase("न्यू पैराग्राफ", .lineBreak("\n\n")),
+                Phrase("नया पैराग्राफ", .lineBreak("\n\n")),
+            ],
+        ]
+
+        private static let english: [Phrase] = [
                 Phrase("full stop", .mark(".")),
                 Phrase("fullstop", .mark(".")),
                 Phrase("period", .mark("."), pause: .before),
@@ -414,7 +440,6 @@ extension SpokenPunctuation {
                 Phrase("close parenthesis", .closeBracket),
                 Phrase("close paren", .closeBracket),
                 Phrase("end bracket", .closeBracket),
-            ],
         ]
     }
 }
@@ -448,7 +473,7 @@ extension String {
     /// ":", ";" and ellipses. Closing quotes and brackets stay.
     func droppingMarks() -> String {
         var result = self
-        while let last = result.last, ".,;:?!…".contains(last) {
+        while let last = result.last, ".,;:?!…।".contains(last) {
             result.removeLast()
         }
         return result

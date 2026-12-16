@@ -385,6 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Task { @MainActor in self.show(phase) }
                 }
                 self.hasModel = true
+                self.settings.isEnglishOnlyModel = LanguageChoice.isEnglishOnly(variant: variant)
                 self.failedSpeed = nil
                 self.speedBeforeChange = nil
                 self.settings.modelStatus = .ready
@@ -554,6 +555,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.onChooseSpeed = { [weak self] speed in self?.chooseSpeed(speed, confirmed: false) }
         settings.onConfirmDownload = { [weak self] speed in self?.chooseSpeed(speed, confirmed: true) }
         settings.onTryAgain = { [weak self] in self?.tryAgain() }
+        settings.languageOptions = Transcriber.languageOptions()
+        settings.languages = preferences.languages
+        settings.onSetLanguages = { [weak self] codes in
+            guard let self else { return }
+            // The transcriber reads them for each dictation.
+            self.preferences.languages = codes
+            self.settings.languages = self.preferences.languages
+        }
         settings.onChooseCleanup = { [weak self] level in
             guard let self else { return }
             self.preferences.cleanup = level
