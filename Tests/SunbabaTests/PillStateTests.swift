@@ -49,6 +49,40 @@ struct PillStateTests {
         #expect(PillState.listening.text == nil)
     }
 
+    @Test func handsFreeShowsHowToStopAndTheTime() {
+        let status = HandsFreeStatus(keyName: "fn", elapsedSeconds: 65)
+        let state = PillState.current(isListening: true, pendingTranscriptions: 1, result: .done, handsFree: status)
+        #expect(state == .handsFree(status))
+        #expect(state?.text == "Tap fn to stop · 1:05")
+        #expect(state?.showsVoiceLevel == true)
+    }
+
+    @Test func handsFreeWarnsInTheLastMinute() {
+        let before = HandsFreeStatus(keyName: "fn", elapsedSeconds: 539)
+        #expect(!before.isNearLimit)
+        let warning = HandsFreeStatus(keyName: "fn", elapsedSeconds: 540)
+        #expect(warning.isNearLimit)
+        #expect(warning.text == "Pastes at 10:00 · 9:00")
+    }
+
+    @Test func handsFreeOnlyShowsWhileTheMicrophoneIsOpen() {
+        let status = HandsFreeStatus(keyName: "fn", elapsedSeconds: 3)
+        #expect(PillState.current(isListening: false, pendingTranscriptions: 1, result: nil, handsFree: status) == .transcribing)
+    }
+
+    @Test func pastedIntoAnotherAppNamesIt() {
+        let state = PillState.current(isListening: false, pendingTranscriptions: 0, result: .pastedInto("Notes"))
+        #expect(state == .pastedInto("Notes"))
+        #expect(state?.text == "Pasted in Notes")
+        #expect(PillResult.pastedInto("Notes").duration > PillResult.done.duration)
+    }
+
+    @Test func clockPadsSeconds() {
+        #expect(HandsFreeStatus.clock(0) == "0:00")
+        #expect(HandsFreeStatus.clock(9) == "0:09")
+        #expect(HandsFreeStatus.clock(600) == "10:00")
+    }
+
     @Test func aProblemStaysUpLongerThanDone() {
         #expect(PillResult.problem(.microphoneOff).duration > PillResult.done.duration)
         #expect(PillResult.done.duration < .seconds(1))

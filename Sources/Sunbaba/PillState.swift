@@ -5,10 +5,15 @@ import Foundation
 enum PillState: Equatable {
     /// The microphone is open. The bars follow the voice level.
     case listening
+    /// Hands-free dictation: the bars, how to stop and how long so far.
+    case handsFree(HandsFreeStatus)
     /// At least one dictation is still being turned into text.
     case transcribing
     /// The last dictation reached the cursor (Command-V was sent).
     case done
+    /// A hands-free dictation was pasted into another app than the one in
+    /// front when it started.
+    case pastedInto(String)
     /// The last dictation didn't reach the cursor, or couldn't start.
     case problem(PillProblem)
 
@@ -19,14 +24,26 @@ enum PillState: Equatable {
     static func current(
         isListening: Bool,
         pendingTranscriptions: Int,
-        result: PillResult?
+        result: PillResult?,
+        handsFree: HandsFreeStatus? = nil
     ) -> PillState? {
-        if isListening { return .listening }
+        if isListening {
+            return handsFree.map { .handsFree($0) } ?? .listening
+        }
         if pendingTranscriptions > 0 { return .transcribing }
         switch result {
         case .done: return .done
+        case .pastedInto(let app): return .pastedInto(app)
         case .problem(let problem): return .problem(problem)
         case nil: return nil
+        }
+    }
+
+    /// The microphone is open, so the bars follow the voice level.
+    var showsVoiceLevel: Bool {
+        switch self {
+        case .listening, .handsFree: return true
+        case .transcribing, .done, .pastedInto, .problem: return false
         }
     }
 
@@ -34,8 +51,10 @@ enum PillState: Equatable {
     var text: String? {
         switch self {
         case .listening: return nil
+        case .handsFree(let status): return status.text
         case .transcribing: return "Transcribing"
         case .done: return "Pasted"
+        case .pastedInto(let app): return "Pasted in \(app)"
         case .problem(let problem): return problem.text
         }
     }
@@ -44,15 +63,52 @@ enum PillState: Equatable {
 /// How a dictation ended, shown briefly once nothing else is going on.
 enum PillResult: Equatable {
     case done
+    /// Pasted, but into another app than the one in front when a
+    /// hands-free dictation started.
+    case pastedInto(String)
     case problem(PillProblem)
 
-    /// How long the result stays up. "Done" is a glance; a problem asks
-    /// the user to do something, so it stays long enough to read.
+    /// How long the result stays up. "Done" is a glance; the other app's
+    /// name and a problem need reading, so they stay longer.
     var duration: Duration {
         switch self {
         case .done: return .milliseconds(800)
+        case .pastedInto: return .seconds(2)
         case .problem: return .seconds(3)
         }
+    }
+}
+
+/// What the pill says during a hands-free dictation.
+struct HandsFreeStatus: Equatable {
+    /// The shortcut, as in "Tap fn to stop".
+    var keyName: String
+    /// Whole seconds recorded so far.
+    var elapsedSeconds: Int
+    /// Where the dictation stops and pastes on its own.
+    var limitSeconds: Int = 10 * 60
+
+    /// How long before the limit the pill starts warning.
+    static let warningSeconds = 60
+
+    /// The last minute: the pill says when it will stop.
+    var isNearLimit: Bool {
+        elapsedSeconds >= limitSeconds - Self.warningSeconds
+    }
+
+    var text: String {
+        let elapsed = Self.clock(elapsedSeconds)
+        if isNearLimit {
+            return "Pastes at \(Self.clock(limitSeconds)) · \(elapsed)"
+        }
+        return "Tap \(keyName) to stop · \(elapsed)"
+    }
+
+    /// Minutes and seconds, as in 4:05.
+    static func clock(_ seconds: Int) -> String {
+        let seconds = max(seconds, 0)
+        let rest = seconds % 60
+        return "\(seconds / 60):\(rest < 10 ? "0" : "")\(rest)"
     }
 }
 

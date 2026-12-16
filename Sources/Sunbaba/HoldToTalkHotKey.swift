@@ -5,7 +5,8 @@ import Carbon.HIToolbox
 ///
 /// Uses Carbon's `RegisterEventHotKey`, which reports both key-down and
 /// key-up for the shortcut while any app has focus, and needs no
-/// Accessibility or Input Monitoring permission.
+/// Accessibility or Input Monitoring permission. A second instance
+/// listens for Esc while hands-free dictation is on.
 @MainActor
 final class HoldToTalkHotKey {
     enum RegistrationError: Error {
@@ -20,9 +21,14 @@ final class HoldToTalkHotKey {
     private(set) var isHeld = false
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
-    private let hotKeyID = EventHotKeyID(signature: HoldToTalkHotKey.signature, id: 1)
+    private let hotKeyID: EventHotKeyID
 
     private static let signature: OSType = "SNBB".utf8.reduce(0) { ($0 << 8) | OSType($1) }
+
+    /// Each instance registered at the same time needs its own `id`.
+    init(id: UInt32 = 1) {
+        hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
+    }
 
     func register(_ shortcut: Shortcut) throws {
         unregister()
