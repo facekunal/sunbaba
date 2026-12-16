@@ -188,6 +188,7 @@ struct Preferences {
     static let whisperHintsKey = "dictionary.whisperHints"
     static let languagesKey = "transcription.languages"
     static let handsFreeKey = "dictation.handsFree"
+    static let languagesKey = "transcription.languages"
 
     var defaults: UserDefaults = .standard
 
