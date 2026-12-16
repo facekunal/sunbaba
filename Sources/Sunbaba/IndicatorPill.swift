@@ -30,6 +30,7 @@ final class PillController {
 
     private var isListening = false
     private var pendingTranscriptions = 0
+    private var handsFree: HandsFreeStatus?
     private var result: PillResult?
 
     private var showTask: Task<Void, Never>?
@@ -39,14 +40,16 @@ final class PillController {
     private var smoothedLevel = 0.0
 
     /// Called after every change in the microphone or in the number of
-    /// dictations still being transcribed.
-    func update(isListening: Bool, pendingTranscriptions: Int) {
+    /// dictations still being transcribed, and every half second during a
+    /// hands-free dictation for its clock.
+    func update(isListening: Bool, pendingTranscriptions: Int, handsFree: HandsFreeStatus? = nil) {
         if isListening, !self.isListening {
             // A new dictation: an earlier result is no longer news.
             clearResult()
         }
         self.isListening = isListening
         self.pendingTranscriptions = pendingTranscriptions
+        self.handsFree = handsFree
         refresh()
     }
 
@@ -76,7 +79,8 @@ final class PillController {
         return PillState.current(
             isListening: isListening,
             pendingTranscriptions: pendingTranscriptions,
-            result: result
+            result: result,
+            handsFree: handsFree
         )
     }
 
@@ -107,7 +111,7 @@ final class PillController {
         if model.state != state {
             model.state = state
         }
-        if state == .listening, !model.reduceMotion {
+        if state.showsVoiceLevel, !model.reduceMotion {
             startLevelTimer()
         } else {
             stopLevelTimer()
@@ -260,29 +264,22 @@ private struct PillView: View {
     private func content(for state: PillState) -> some View {
         switch state {
         case .listening:
+            listening
+                .accessibilityLabel("Listening")
+        case .handsFree(let status):
             HStack(spacing: 8) {
-                Circle()
-                    .fill(Color.red)
-                    .frame(width: 8, height: 8)
-                if !model.reduceMotion {
-                    HStack(spacing: 3) {
-                        ForEach(model.barHeights.indices, id: \.self) { index in
-                            Capsule()
-                                .fill(Color.white)
-                                .frame(width: 3, height: 3 + 15 * model.barHeights[index])
-                        }
-                    }
-                    .frame(height: 18)
-                    .animation(.linear(duration: 1.0 / 30), value: model.barHeights)
-                }
+                listening
+                Text(state.text ?? "")
+                    .monospacedDigit()
+                    .foregroundStyle(status.isNearLimit ? Color.orange : Color.white)
             }
-            .accessibilityLabel("Listening")
+            .accessibilityLabel("Listening hands-free. \(state.text ?? "")")
         case .transcribing:
             HStack(spacing: 6) {
                 Image(systemName: "ellipsis")
                 Text(state.text ?? "")
             }
-        case .done:
+        case .done, .pastedInto:
             HStack(spacing: 6) {
                 Image(systemName: "checkmark")
                 Text(state.text ?? "")
@@ -292,6 +289,26 @@ private struct PillView: View {
                 Image(systemName: "exclamationmark.circle.fill")
                     .foregroundStyle(Color.orange)
                 Text(state.text ?? "")
+            }
+        }
+    }
+
+    /// The red dot, and the bars that follow the voice.
+    private var listening: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Color.red)
+                .frame(width: 8, height: 8)
+            if !model.reduceMotion {
+                HStack(spacing: 3) {
+                    ForEach(model.barHeights.indices, id: \.self) { index in
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: 3, height: 3 + 15 * model.barHeights[index])
+                    }
+                }
+                .frame(height: 18)
+                .animation(.linear(duration: 1.0 / 30), value: model.barHeights)
             }
         }
     }

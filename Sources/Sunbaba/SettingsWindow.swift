@@ -63,6 +63,10 @@ final class SettingsModel: ObservableObject {
     /// The chosen shortcut.
     @Published var shortcut = Shortcut.fn.displayName
     @Published var isFnShortcut = true
+    /// The shortcut is a modifier key on its own, which macOS may also
+    /// use when it's pressed twice.
+    @Published var isModifierShortcut = true
+    @Published var isHandsFreeEnabled = true
     /// Why the chosen shortcut isn't the one that works right now.
     @Published var shortcutNote: String?
     @Published var recorder: RecorderState = .idle
@@ -108,6 +112,7 @@ final class SettingsModel: ObservableObject {
     var onSetLanguages: (([String]) -> Void)?
     var onChooseCleanup: ((CleanupLevel) -> Void)?
     var onSetPillEnabled: ((Bool) -> Void)?
+    var onSetHandsFreeEnabled: ((Bool) -> Void)?
     var onSetOpenAtLogin: ((Bool) -> Void)?
     var onOpenLoginItems: (() -> Void)?
     var onAllow: ((Permission) -> Void)?
@@ -347,6 +352,7 @@ private struct DictationSection: View {
                     Button("Keyboard Settings…") { model.onOpenKeyboardSettings?() }
                 }
             }
+            HandsFreeRow(model: model)
             SpeedRow(model: model)
             ModelStatusRow(model: model)
             LanguagesRow(model: model)
@@ -404,6 +410,33 @@ private struct ShortcutRow: View {
             return "\(name) is used by another app. Still using \(model.shortcut)."
         case .failed(let name):
             return "Couldn't set up \(name). Still using \(model.shortcut)."
+        }
+    }
+}
+
+private struct HandsFreeRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Hands-free", isOn: Binding(
+                get: { model.isHandsFreeEnabled },
+                set: { model.onSetHandsFreeEnabled?($0) }
+            ))
+            Text("Double-tap \(model.activeShortcut) to talk without holding it, and tap it once to stop and paste. Esc cancels. It stops and pastes on its own at 10 minutes.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.isHandsFreeEnabled, model.isModifierShortcut {
+                HStack {
+                    Text("If pressing \(model.shortcut) twice also starts macOS Dictation, change Dictation’s shortcut in Keyboard Settings.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Keyboard Settings…") { model.onOpenKeyboardSettings?() }
+                }
+            }
         }
     }
 }
