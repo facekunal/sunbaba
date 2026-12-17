@@ -279,7 +279,7 @@ private struct PillView: View {
                 Image(systemName: "ellipsis")
                 Text(state.text ?? "")
             }
-        case .done, .pastedInto:
+        case .done, .pastedInto, .productivity:
             HStack(spacing: 6) {
                 Image(systemName: "checkmark")
                 Text(state.text ?? "")

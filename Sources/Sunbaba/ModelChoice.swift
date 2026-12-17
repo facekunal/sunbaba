@@ -188,7 +188,7 @@ struct Preferences {
     static let whisperHintsKey = "dictionary.whisperHints"
     static let languagesKey = "transcription.languages"
     static let handsFreeKey = "dictation.handsFree"
-    static let languagesKey = "transcription.languages"
+    static let productivityCommandsKey = "dictation.productivityCommands"
 
     var defaults: UserDefaults = .standard
 
@@ -202,6 +202,12 @@ struct Preferences {
     var isHandsFreeEnabled: Bool {
         get { defaults.object(forKey: Self.handsFreeKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.handsFreeKey) }
+    }
+
+    /// Explicit voice commands are on unless the user turns them off.
+    var areProductivityCommandsEnabled: Bool {
+        get { defaults.object(forKey: Self.productivityCommandsKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.productivityCommandsKey) }
     }
 
     /// The on-screen pill. On unless turned off.
