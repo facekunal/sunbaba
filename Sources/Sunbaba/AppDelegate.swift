@@ -15,6 +15,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let recorder = ShortcutRecorderController()
     private let dictionaryStore = PersonalDictionaryStore()
     private var dictionary = PersonalDictionary()
+    /// The notes database. Nil when it can't be opened, so a broken file
+    /// never stops Sunbaba from dictating.
+    private lazy var notesStore: NotesStore? = {
+        do {
+            return try NotesStore()
+        } catch {
+            Log.notes.error("Couldn't open the notes database: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }()
+    private lazy var notes = NotesModel(store: notesStore)
+    private lazy var notesWindow = NotesWindowController(model: notes)
     /// Cleanup and the dictionary, shared with the audio eval.
     private lazy var textPipeline = TextPipeline(corrector: corrector)
     /// The dictionary file is there but couldn't be read, so it's neither
@@ -55,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.menuBar = menuBar
         menuBar.onMenuWillOpen = { [weak self] in self?.refreshPermissions() }
         menuBar.onOpenWindow = { [weak self] in self?.openWindow(nil) }
+        menuBar.onOpenNotes = { [weak self] in self?.openNotes(nil) }
 
         shortcuts.isHandsFreeEnabled = preferences.isHandsFreeEnabled
         shortcuts.onStart = { [weak self] in self?.startDictation() }
@@ -97,6 +110,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshPermissions()
         refreshLoginItem()
         settingsWindow.show()
+    }
+
+    /// Shows the Notes window: everything dictated so far, newest first.
+    @objc func openNotes(_ sender: Any?) {
+        notesWindow.show()
     }
 
     // MARK: - Dictation
@@ -229,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let (text, _) = await self.textPipeline.run(transcript, settings: self.pipelineSettings)
                 timings.cleaned = .now
                 if !text.isEmpty {
+                    self.saveNote(rawTranscript: transcript.text, cleanedText: text)
                     timings.placed = await self.insert(text, dictation: number, handsFreeStartApp: handsFreeStartApp)
                 }
             } catch Transcriber.TranscriberError.notReady {
@@ -340,6 +359,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pill.show(.problem(.copiedOnly))
             refreshPermissions()
             return copiedAt
+        }
+    }
+
+    // MARK: - Notes
+
+    /// Keeps a dictation in Notes: what the speech model heard, the text that
+    /// was pasted, and the app it went to. Only text is stored, never audio.
+    /// A failure here is logged and never gets in the way of the dictation.
+    private func saveNote(rawTranscript: String, cleanedText: String) {
+        guard let notesStore = notesStore else { return }
+        let note = Note(
+            rawTranscript: rawTranscript,
+            cleanedText: cleanedText,
+            sourceApplication: NSWorkspace.shared.frontmostApplication?.localizedName
+        )
+        do {
+            try notesStore.insert(note)
+            // Only the length is logged, never the text.
+            Log.notes.info("Saved a note of \(cleanedText.count, privacy: .public) characters")
+            notes.reload()
+        } catch {
+            Log.notes.error("Couldn't save a note: \(String(describing: error), privacy: .public)")
         }
     }
 
