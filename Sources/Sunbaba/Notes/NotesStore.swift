@@ -82,6 +82,43 @@ final class NotesStore {
         try notes()
     }
 
+    /// The newest note, if one exists.
+    func latestNote() throws -> Note? {
+        try notes().first
+    }
+
+    /// Appends text to the newest note. The raw transcript is untouched and
+    /// the addition is retained as its own edit-history entry.
+    @discardableResult
+    func appendToLatest(_ addition: String, at date: Date = Date()) throws -> Note? {
+        let addition = addition.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !addition.isEmpty, let note = try latestNote() else { return nil }
+        let separator = note.cleanedText.isEmpty || note.cleanedText.hasSuffix("\n") || note.cleanedText.hasSuffix(" ") ? "" : " "
+        let updatedText = note.cleanedText + separator + addition
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let edit = try prepare("INSERT INTO note_edits (id, note_id, created_at, text) VALUES (?, ?, ?, ?)")
+            defer { sqlite3_finalize(edit) }
+            try bind(UUID().uuidString, at: 1, in: edit)
+            try bind(note.id.uuidString, at: 2, in: edit)
+            try bind(date, at: 3, in: edit)
+            try bind(addition, at: 4, in: edit)
+            try run(edit)
+
+            let update = try prepare("UPDATE notes SET cleaned_text = ?, updated_at = ? WHERE id = ?")
+            defer { sqlite3_finalize(update) }
+            try bind(updatedText, at: 1, in: update)
+            try bind(date, at: 2, in: update)
+            try bind(note.id.uuidString, at: 3, in: update)
+            try run(update)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+        return try self.note(id: note.id)
+    }
+
     /// How many notes are stored.
     func count() throws -> Int {
         let statement = try prepare("SELECT count(*) FROM notes")

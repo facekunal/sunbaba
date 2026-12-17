@@ -244,6 +244,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 timings.transcribed = .now
                 // Only lengths are logged, never the text.
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(transcript.text.count, privacy: .public) characters")
+                if self.preferences.areProductivityCommandsEnabled,
+                   let command = ProductivityCommand.parse(transcript.text) {
+                    if let placed = await self.handle(command, language: transcript.language, dictation: number, handsFreeStartApp: handsFreeStartApp) {
+                        timings.placed = placed
+                    }
+                    return
+                }
                 let (text, _) = await self.textPipeline.run(transcript, settings: self.pipelineSettings)
                 timings.cleaned = .now
                 if !text.isEmpty {
@@ -258,6 +265,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.pill.show(.problem(.transcriptionFailed))
             }
             // `audio` goes out of scope here; it was never written to disk.
+        }
+    }
+
+    private func handle(
+        _ command: ProductivityCommand,
+        language: String?,
+        dictation number: Int,
+        handsFreeStartApp: pid_t?
+    ) async -> ContinuousClock.Instant? {
+        switch command {
+        case .discard:
+            pill.show(.productivity("Discarded"))
+            return nil
+        case .newParagraph(let prefix):
+            let transcript = Transcriber.Transcript(text: prefix, language: language)
+            let (text, _) = await textPipeline.run(transcript, settings: pipelineSettings)
+            guard !text.isEmpty else { pill.show(.productivity("Nothing to paste")); return nil }
+            saveNote(rawTranscript: prefix, cleanedText: text + "\n")
+            return await insert(text + "\n", dictation: number, handsFreeStartApp: handsFreeStartApp)
+        case .saveAsNote(let content):
+            guard !content.isEmpty else { pill.show(.productivity("Nothing to save")); return nil }
+            let transcript = Transcriber.Transcript(text: content, language: language)
+            let (text, _) = await textPipeline.run(transcript, settings: pipelineSettings)
+            guard !text.isEmpty else { pill.show(.productivity("Nothing to save")); return nil }
+            guard saveNote(rawTranscript: content, cleanedText: text) else {
+                pill.show(.problem(.productivityFailed("Notes aren't available")))
+                return nil
+            }
+            pill.show(.productivity("Saved as note"))
+            return nil
+        case .appendToLastNote(let content):
+            guard !content.isEmpty else { pill.show(.productivity("Nothing to append")); return nil }
+            let transcript = Transcriber.Transcript(text: content, language: language)
+            let (text, _) = await textPipeline.run(transcript, settings: pipelineSettings)
+            guard !text.isEmpty, let store = notesStore else {
+                pill.show(.problem(.productivityFailed("No notes available")))
+                return nil
+            }
+            do {
+                guard try store.appendToLatest(text) != nil else {
+                    pill.show(.problem(.productivityFailed("No previous note")))
+                    return nil
+                }
+                notes.reload()
+                pill.show(.productivity("Appended to last note"))
+            } catch {
+                Log.notes.error("Couldn't append to a note: \(String(describing: error), privacy: .public)")
+                pill.show(.problem(.productivityFailed("Couldn't append note")))
+            }
+            return nil
         }
     }
 
@@ -367,8 +424,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Keeps a dictation in Notes: what the speech model heard, the text that
     /// was pasted, and the app it went to. Only text is stored, never audio.
     /// A failure here is logged and never gets in the way of the dictation.
-    private func saveNote(rawTranscript: String, cleanedText: String) {
-        guard let notesStore = notesStore else { return }
+    @discardableResult
+    private func saveNote(rawTranscript: String, cleanedText: String) -> Bool {
+        guard let notesStore = notesStore else { return false }
         let note = Note(
             rawTranscript: rawTranscript,
             cleanedText: cleanedText,
@@ -379,8 +437,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Only the length is logged, never the text.
             Log.notes.info("Saved a note of \(cleanedText.count, privacy: .public) characters")
             notes.reload()
+            return true
         } catch {
             Log.notes.error("Couldn't save a note: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 
@@ -577,11 +637,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         settings.isPillEnabled = preferences.isPillEnabled
         settings.isHandsFreeEnabled = preferences.isHandsFreeEnabled
+        settings.areProductivityCommandsEnabled = preferences.areProductivityCommandsEnabled
         settings.onSetHandsFreeEnabled = { [weak self] enabled in
             guard let self else { return }
             self.preferences.isHandsFreeEnabled = enabled
             self.settings.isHandsFreeEnabled = enabled
             self.shortcuts.isHandsFreeEnabled = enabled
+        }
+        settings.onSetProductivityCommandsEnabled = { [weak self] enabled in
+            guard let self else { return }
+            self.preferences.areProductivityCommandsEnabled = enabled
+            self.settings.areProductivityCommandsEnabled = enabled
         }
         settings.cleanup = preferences.cleanup
         settings.correctionsNote = SelfCorrector.unavailableReason

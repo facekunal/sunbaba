@@ -51,6 +51,10 @@ Everything you dictate is kept in **Notes…** (⌘N), newest first: what was he
 
 Notes live in a SQLite database at `~/Library/Application Support/Sunbaba/Notes.sqlite`. Only text is written there, never audio, and the text is never logged.
 
+### Voice productivity commands
+
+The **Voice productivity commands** setting is on by default. A command at the end of a dictation is handled instead of being pasted: say **new paragraph** to add a line break, **save as note** to save the preceding words without pasting them, **append to last note** to add them to the newest note, or **discard** to throw the dictation away. Commands are case-insensitive and may end in punctuation; similar words in the middle of speech are left unchanged. The pill confirms the action or explains when Notes is unavailable or there is no note to append to.
+
 ### Hands-free
 
 For long dictation, double-tap the shortcut (for example `fn` `fn`) and talk with your hands free. Tap it once to stop: the speech is transcribed, cleaned up and pasted at the cursor as usual. Esc throws the dictation away and pastes nothing. Holding the shortcut works as before, and a single short tap on its own does nothing.

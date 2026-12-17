@@ -60,6 +60,26 @@ struct NotesStoreTests {
         #expect(saved.cleanedText == note.rawTranscript)
     }
 
+    @Test func appendingPreservesRawTextAndStoresOnlyTheAdditionAsAnEdit() throws {
+        let (store, folder) = try makeStore()
+        defer { remove(folder) }
+
+        let note = Note(rawTranscript: "what I said", cleanedText: "What I said")
+        try store.insert(note)
+
+        let updated = try #require(store.appendToLatest("and one more thing"))
+        #expect(updated.rawTranscript == "what I said")
+        #expect(updated.cleanedText == "What I said and one more thing")
+        #expect(try store.edits(of: note.id).map(\.text) == ["and one more thing"])
+    }
+
+    @Test func appendingWithoutANoteDoesNothing() throws {
+        let (store, folder) = try makeStore()
+        defer { remove(folder) }
+
+        #expect(try store.appendToLatest("anything") == nil)
+    }
+
     @Test func notesAreStillThereAfterReopening() throws {
         let (store, folder) = try makeStore()
         defer { remove(folder) }

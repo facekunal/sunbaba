@@ -67,6 +67,7 @@ final class SettingsModel: ObservableObject {
     /// use when it's pressed twice.
     @Published var isModifierShortcut = true
     @Published var isHandsFreeEnabled = true
+    @Published var areProductivityCommandsEnabled = true
     /// Why the chosen shortcut isn't the one that works right now.
     @Published var shortcutNote: String?
     @Published var recorder: RecorderState = .idle
@@ -113,6 +114,7 @@ final class SettingsModel: ObservableObject {
     var onChooseCleanup: ((CleanupLevel) -> Void)?
     var onSetPillEnabled: ((Bool) -> Void)?
     var onSetHandsFreeEnabled: ((Bool) -> Void)?
+    var onSetProductivityCommandsEnabled: ((Bool) -> Void)?
     var onSetOpenAtLogin: ((Bool) -> Void)?
     var onOpenLoginItems: (() -> Void)?
     var onAllow: ((Permission) -> Void)?
@@ -354,6 +356,7 @@ private struct DictationSection: View {
                 }
             }
             HandsFreeRow(model: model)
+            ProductivityCommandsRow(model: model)
             SpeedRow(model: model)
             ModelStatusRow(model: model)
             LanguagesRow(model: model)
@@ -438,6 +441,23 @@ private struct HandsFreeRow: View {
                     Button("Keyboard Settings…") { model.onOpenKeyboardSettings?() }
                 }
             }
+        }
+    }
+}
+
+private struct ProductivityCommandsRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Voice productivity commands", isOn: Binding(
+                get: { model.areProductivityCommandsEnabled },
+                set: { model.onSetProductivityCommandsEnabled?($0) }
+            ))
+            Text("Recognizes “new paragraph”, “save as note”, “append to last note” and “discard” at the end of a dictation.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
