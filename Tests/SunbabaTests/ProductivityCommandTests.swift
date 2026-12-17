@@ -1,4 +1,5 @@
 import Testing
+@testable import Sunbaba
 
 struct ProductivityCommandTests {
     @Test func commandsIgnoreCaseAndFinalPunctuation() {

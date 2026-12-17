@@ -67,7 +67,7 @@ struct NotesStoreTests {
         let note = Note(rawTranscript: "what I said", cleanedText: "What I said")
         try store.insert(note)
 
-        let updated = try #require(store.appendToLatest("and one more thing"))
+        let updated = try #require(try store.appendToLatest("and one more thing"))
         #expect(updated.rawTranscript == "what I said")
         #expect(updated.cleanedText == "What I said and one more thing")
         #expect(try store.edits(of: note.id).map(\.text) == ["and one more thing"])
