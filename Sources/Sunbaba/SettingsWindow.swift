@@ -212,6 +212,7 @@ enum MainMenu {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Sunbaba")
         appMenu.addItem(withTitle: "Open Sunbaba…", action: #selector(AppDelegate.openWindow(_:)), keyEquivalent: ",")
+        appMenu.addItem(withTitle: "Notes…", action: #selector(AppDelegate.openNotes(_:)), keyEquivalent: "n")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Sunbaba", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu

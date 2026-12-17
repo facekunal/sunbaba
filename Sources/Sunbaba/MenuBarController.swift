@@ -1,7 +1,7 @@
 import AppKit
 
 /// Owns the menu bar icon and its menu: title, shortcut hint,
-/// "Open Sunbaba…" and Quit. Everything else is in the window.
+/// "Open Sunbaba…", "Notes…" and Quit. Everything else is in the window.
 ///
 /// The icon is always the Sunbaba myna (a bird with voice bars at its beak)
 /// and follows the menu bar's light or dark appearance. A small red dot is
@@ -12,12 +12,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let menu = NSMenu()
     private let hotKeyHintItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let openItem = NSMenuItem(title: "Open Sunbaba…", action: nil, keyEquivalent: ",")
+    private let notesItem = NSMenuItem(title: "Notes…", action: nil, keyEquivalent: "")
     private let dot = NSView()
 
     /// Called just before the menu opens, so its contents can be refreshed.
     var onMenuWillOpen: (() -> Void)?
     /// Called when "Open Sunbaba…" is chosen.
     var onOpenWindow: (() -> Void)?
+    /// Called when "Notes…" is chosen.
+    var onOpenNotes: (() -> Void)?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -42,6 +45,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         openItem.action = #selector(openChosen(_:))
         openItem.target = self
         menu.addItem(openItem)
+
+        notesItem.action = #selector(notesChosen(_:))
+        notesItem.target = self
+        menu.addItem(notesItem)
 
         menu.addItem(.separator())
 
@@ -110,6 +117,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func openChosen(_ sender: NSMenuItem) {
         onOpenWindow?()
+    }
+
+    @objc private func notesChosen(_ sender: NSMenuItem) {
+        onOpenNotes?()
     }
 
     /// A red dot at the icon's top right. It sits on top of the template
