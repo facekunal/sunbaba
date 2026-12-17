@@ -31,7 +31,7 @@ enum ProductivityCommand: Equatable {
             let start = lower.index(lower.endIndex, offsetBy: -phrase.count)
             if start != lower.startIndex {
                 let boundary = lower[lower.index(before: start)]
-                guard boundary.isWhitespace || ",.;:!?—-".contains(boundary) else { continue }
+                guard boundary.isWhitespace || ",.;:!?—".contains(boundary) else { continue }
             }
             var prefix = String(comparable[..<comparable.index(comparable.endIndex, offsetBy: -(phrase.count))])
             prefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
