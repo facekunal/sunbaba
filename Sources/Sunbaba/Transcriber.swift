@@ -173,8 +173,10 @@ actor Transcriber {
 
     /// Transcribes in-memory audio. Returns empty text for silence or clips
     /// too short to be speech.
-    func transcribe(_ audio: CapturedAudio) async throws -> Transcript {
-        try await transcribeMeasured(audio, boostQuietSpeech: Self.boostsQuietSpeech(in: defaults)).transcript
+    /// `languages` replaces the pinned languages for this dictation, such as
+    /// an app's own. Nil uses the pinned ones.
+    func transcribe(_ audio: CapturedAudio, languages: [String]? = nil) async throws -> Transcript {
+        try await transcribeMeasured(audio, boostQuietSpeech: Self.boostsQuietSpeech(in: defaults), languages: languages).transcript
     }
 
     /// The languages pinned in the window, read from `defaults` for each
@@ -193,7 +195,7 @@ actor Transcriber {
 
     /// Transcribes like `transcribe`, timing the steps. `boostQuietSpeech`
     /// turns very quiet speech up first.
-    func transcribeMeasured(_ audio: CapturedAudio, boostQuietSpeech: Bool) async throws -> Measured {
+    func transcribeMeasured(_ audio: CapturedAudio, boostQuietSpeech: Bool, languages: [String]? = nil) async throws -> Measured {
         guard audio.duration >= Self.minimumDuration else { return .empty }
         let whisperKit: WhisperKit
         if let current = self.whisperKit {
@@ -213,7 +215,7 @@ actor Transcriber {
         let boostTime = ContinuousClock.now - boostStarted
 
         let languageStarted = ContinuousClock.now
-        let pick = await pickLanguage(for: boosted.samples, whisperKit: whisperKit)
+        let pick = await pickLanguage(for: boosted.samples, whisperKit: whisperKit, languages: languages)
         let languageTime = ContinuousClock.now - languageStarted
         // Only the code and how it was picked are logged, never the words.
         Log.transcription.info("Language \(pick.code ?? "detected by Whisper", privacy: .public) (\(pick.how.rawValue, privacy: .public))")
@@ -256,8 +258,8 @@ actor Transcriber {
     // MARK: - Language
 
     /// The language to transcribe `samples` in, from the pinned ones.
-    private func pickLanguage(for samples: [Float], whisperKit: WhisperKit) async -> LanguageChoice.Pick {
-        let choice = Self.pinnedLanguages(in: defaults)
+    private func pickLanguage(for samples: [Float], whisperKit: WhisperKit, languages: [String]?) async -> LanguageChoice.Pick {
+        let choice = languages.map { LanguageChoice(pinned: $0, known: Constants.languageCodes) } ?? Self.pinnedLanguages(in: defaults)
         switch choice.plan(modelIsMultilingual: whisperKit.textDecoder.isModelMultilingual) {
         case .detectAny:
             return .auto
