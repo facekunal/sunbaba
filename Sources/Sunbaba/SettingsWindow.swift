@@ -101,6 +101,11 @@ final class SettingsModel: ObservableObject {
     @Published var asksAboutSoundAlikes = false
     @Published var givesWhisperHints = false
 
+    /// The app dictation last went to, so its overrides can be added.
+    @Published var dictationApp: AppIdentity?
+    /// Saved app overrides, sorted by name.
+    @Published var appRows: [AppOverrideRow] = []
+
     @Published var microphone: Permission.Status = .notDetermined
     @Published var accessibility: Permission.Status = .denied
 
@@ -127,6 +132,10 @@ final class SettingsModel: ObservableObject {
     var onSetFixesNearMisses: ((Bool) -> Void)?
     var onSetAsksAboutSoundAlikes: ((Bool) -> Void)?
     var onSetGivesWhisperHints: ((Bool) -> Void)?
+    var onAddAppOverride: ((AppIdentity) -> Void)?
+    var onSetAppOverride: ((String, AppOverride) -> Void)?
+    var onResetAppOverride: ((String) -> Void)?
+    var onResetAllAppOverrides: (() -> Void)?
 
     /// A model is downloading or loading, so speed can't change yet.
     var isModelBusy: Bool {
@@ -294,6 +303,7 @@ struct SettingsView: View {
             }
             DictationSection(model: model)
             DictionarySection(model: model)
+            ApplicationsSection(model: model)
             GeneralSection(model: model)
             PermissionsSection(model: model)
         }
