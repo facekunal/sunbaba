@@ -8,6 +8,26 @@
 # sunbaba
 Local-first voice dictation and notes for Mac
 
+## Install with Homebrew
+
+> The first release and tap are being set up (see issue #62); this command will work once the `v0.1.0` GitHub Release and the `facekunal/homebrew-sunbaba` tap are published. Until then, build from source below.
+
+Requires macOS 14 (Sonoma) or later.
+
+```sh
+brew install --cask facekunal/sunbaba/sunbaba
+```
+
+Sunbaba is currently unsigned (ad-hoc signed only) because there is no Apple Developer account yet, so it is not notarized. The Homebrew cask clears the quarantine flag on the installed app, so Gatekeeper does not block it.
+
+If you download the release zip directly instead, macOS will block the unsigned app on first launch. Either right-click `Sunbaba.app` and choose **Open**, or clear quarantine yourself:
+
+```sh
+xattr -cr Sunbaba.app
+```
+
+Known limitation: because the ad-hoc signature changes with every build, macOS may reset the Microphone and Accessibility permission grants after an upgrade (`brew upgrade`), so you may need to allow them again. A Developer ID signature would fix this.
+
 ## Build and run
 
 Requirements: macOS 14 (Sonoma) or later and Xcode 15.3 or later (or the matching Swift 5.10+ command line tools). Apple Silicon is recommended, since on-device transcription is much faster there; Intel Macs build and run but transcribe more slowly.
