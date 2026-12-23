@@ -42,6 +42,17 @@ struct HistoryTests {
         #expect(!exported.contains("only dictated"))
     }
 
+    @Test func appendSkipsANewerHistoryItem() throws {
+        let (store, folder) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        try store.insert(dictation("shopping", at: 1))
+        try store.addHistory(dictation("only dictated", at: 2))
+
+        #expect(try store.appendToLatest("eggs")?.cleanedText == "shopping eggs")
+        #expect(try store.history().map(\.cleanedText) == ["only dictated"])
+    }
+
     @Test func savingADictationTwiceMakesOneNote() throws {
         let (store, folder) = try makeStore()
         defer { try? FileManager.default.removeItem(at: folder) }
