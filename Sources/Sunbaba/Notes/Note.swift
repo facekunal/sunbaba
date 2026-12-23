@@ -45,8 +45,9 @@ struct Note: Identifiable, Equatable, Codable {
     }
 
     /// True when cleanup or an edit changed the text from what was said.
+    /// A note typed by hand was never said.
     var wasCleaned: Bool {
-        cleanedText != rawTranscript
+        !rawTranscript.isEmpty && cleanedText != rawTranscript
     }
 
     private static let titleLength = 80

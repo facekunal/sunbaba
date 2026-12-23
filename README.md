@@ -40,20 +40,24 @@ A small red dot on the menu bar icon means a model is downloading or something n
 
 Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, hold **Control-Option-Space** (⌃⌥Space) instead. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
 
-### Notes
+### Notes and History
 
-Everything you dictate is kept in **Notes…** (⌘N), newest first: what was heard, the text that was pasted, and the app it went into. Notes open without starting a dictation.
+**Notes…** (⌘N) opens a window with two lists, newest first. Each keeps what was heard, the text that was pasted, and the app it went into.
 
-- **Search** matches words in a note's text, ignoring case, and the date menu narrows the list to today, the last 7 days or the last 30 days.
-- **Copy** puts the selected note on the clipboard. **Show what was said** shows the raw transcript, which cleanup never changes.
-- **Delete** asks first, then removes the note for good, search results included.
-- **Export…** writes every note to one JSON file, and **Import…** adds the notes in such a file, skipping the ones already there.
+**History** is automatic: it holds your last 30 dictations and drops older ones. **Copy** puts one on the clipboard, **Save as Note** keeps it, and **Clear History…** removes them all after asking. Turn **Keep History** off in the window to stop adding to it.
 
-Notes live in a SQLite database at `~/Library/Application Support/Sunbaba/Notes.sqlite`. Only text is written there, never audio, and the text is never logged.
+**Notes** are only what you ask to keep:
 
-### Voice productivity commands
+- say "save as note" at the end of a dictation (with voice productivity commands on; "append to last note" adds to the newest note, never to History),
+- press **⌃⌥S** to save the last dictation (change it under **Notes** in the Sunbaba window),
+- press **New Note** and type, or
+- save one from History.
 
-The **Voice productivity commands** setting is on by default. A command at the end of a dictation is handled instead of being pasted: say **new paragraph** to add a line break, **save as note** to save the preceding words without pasting them, **append to last note** to add them to the newest note, or **discard** to throw the dictation away. Commands are case-insensitive and may end in punctuation; similar words in the middle of speech are left unchanged. The pill confirms the action or explains when Notes is unavailable or there is no note to append to.
+**Edit** changes a note's text; what was said stays as it was. **Search** matches words in a note's text, ignoring case, and the date menu narrows the list to today, the last 7 days or the last 30 days. **Delete** asks first, then removes the note for good. **Export…** writes every note (not History) to one JSON file, and **Import…** adds the notes in such a file, skipping the ones already there.
+
+**Save every dictation as a note** is off unless you turn it on.
+
+Both lists live in a SQLite database at `~/Library/Application Support/Sunbaba/Notes.sqlite`. Only text is written there, never audio, and the text is never logged.
 
 ### Hands-free
 

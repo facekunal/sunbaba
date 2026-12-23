@@ -234,7 +234,7 @@ struct NotesStoreTests {
         let url = folder.appendingPathComponent("Notes.sqlite")
         var handle: OpaquePointer?
         #expect(sqlite3_open(url.path, &handle) == SQLITE_OK)
-        sqlite3_exec(handle, "PRAGMA user_version = 2", nil, nil, nil)
+        sqlite3_exec(handle, "PRAGMA user_version = \(NotesStore.schemaVersion + 1)", nil, nil, nil)
         sqlite3_close(handle)
 
         #expect(throws: NotesStore.Failure.self) {

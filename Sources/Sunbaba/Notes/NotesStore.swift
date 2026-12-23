@@ -9,6 +9,11 @@ import SQLite3
 /// so a later release can migrate it. Only text is stored here, never audio,
 /// and a note's raw transcript is written once and never updated: cleanup and
 /// edits change `cleanedText` and add a row to the note's edits.
+///
+/// Notes and History are separate tables. Notes are only what the user asked
+/// to keep; History is the last `historyLimit` dictations, added on its own
+/// and dropped as newer ones arrive. Search, export and "append to last note"
+/// see notes only.
 final class NotesStore {
     /// A failure from the database, with the message SQLite gave.
     struct Failure: LocalizedError {
@@ -18,7 +23,14 @@ final class NotesStore {
     }
 
     /// The schema this build writes, and the newest it can open.
-    static let schemaVersion = 1
+    static let schemaVersion = 2
+
+    /// The export file's own version. History isn't exported, so it didn't
+    /// change with the schema.
+    static let archiveVersion = 1
+
+    /// How many dictations History keeps.
+    static let historyLimit = 30
 
     /// SQLite needs to be told to copy a bound string instead of borrowing
     /// it, which is what `SQLITE_TRANSIENT` means.
@@ -195,8 +207,12 @@ final class NotesStore {
     /// Saves `note`. Its raw transcript is written here and never updated
     /// afterwards.
     func insert(_ note: Note) throws {
+        try insert(note, into: "notes")
+    }
+
+    private func insert(_ note: Note, into table: String) throws {
         let statement = try prepare("""
-            INSERT INTO notes (\(Self.columns))
+            INSERT INTO \(table) (\(Self.columns))
             VALUES (?, ?, ?, ?, ?, ?)
             """)
         defer { sqlite3_finalize(statement) }
@@ -269,6 +285,57 @@ final class NotesStore {
         return changes > 0
     }
 
+    /// Makes a note of a dictation, dated when it's saved so it lists first
+    /// and is the "last note". The note keeps the dictation's id, so saving
+    /// it twice does nothing. Returns whether a note was added.
+    @discardableResult
+    func saveAsNote(_ dictation: Note, at date: Date = Date()) throws -> Bool {
+        guard try !contains(dictation.id) else { return false }
+        var note = dictation
+        note.createdAt = date
+        note.updatedAt = date
+        try insert(note)
+        return true
+    }
+
+    // MARK: - History
+
+    /// Adds a dictation to History and drops all but the newest
+    /// `historyLimit`.
+    func addHistory(_ dictation: Note) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try insert(dictation, into: "history")
+            try execute("""
+                DELETE FROM history WHERE id NOT IN (
+                    SELECT id FROM history ORDER BY created_at DESC, rowid DESC LIMIT \(Self.historyLimit)
+                )
+                """)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// The dictations in History, newest first.
+    func history() throws -> [Note] {
+        let statement = try prepare("SELECT \(Self.columns) FROM history ORDER BY created_at DESC, rowid DESC")
+        defer { sqlite3_finalize(statement) }
+        var dictations: [Note] = []
+        while try step(statement) {
+            dictations.append(note(from: statement))
+        }
+        return dictations
+    }
+
+    /// Removes every dictation from History. Notes stay.
+    func clearHistory() throws {
+        try execute("DELETE FROM history")
+        // So the cleared text doesn't linger in the write-ahead log.
+        try execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+
     // MARK: - Export and import
 
     /// The JSON file `exportData` writes and `importNotes(from:)` reads.
@@ -281,7 +348,7 @@ final class NotesStore {
     /// Every note as one JSON file: the backup, and what an import reads
     /// back.
     func exportData() throws -> Data {
-        let archive = Archive(version: Self.schemaVersion, exportedAt: Date(), notes: try allNotes())
+        let archive = Archive(version: Self.archiveVersion, exportedAt: Date(), notes: try allNotes())
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
@@ -311,6 +378,8 @@ final class NotesStore {
     private func migrate() throws {
         try execute("PRAGMA journal_mode = WAL")
         try execute("PRAGMA foreign_keys = ON")
+        // Dictations dropped from History are overwritten, not just unlinked.
+        try execute("PRAGMA secure_delete = ON")
         if try userVersion() < 1 {
             try execute("""
                 CREATE TABLE IF NOT EXISTS notes (
@@ -333,6 +402,20 @@ final class NotesStore {
                 """)
             try execute("CREATE INDEX IF NOT EXISTS note_edits_note ON note_edits (note_id, created_at)")
             try execute("PRAGMA user_version = 1")
+        }
+        // Version 2 adds History. Notes saved by version 1 stay notes.
+        if try userVersion() < 2 {
+            try execute("""
+                CREATE TABLE IF NOT EXISTS history (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    raw_transcript TEXT NOT NULL,
+                    cleaned_text TEXT NOT NULL,
+                    source_application TEXT
+                )
+                """)
+            try execute("PRAGMA user_version = 2")
         }
         let version = try userVersion()
         guard version <= Self.schemaVersion else {
