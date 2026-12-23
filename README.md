@@ -33,6 +33,7 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
 - **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
+- **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), and the shortcut that saves the last dictation as a note (⌃⌥S). See [Notes and History](#notes-and-history).
 - **Open at login.**
 - **Permissions:** Microphone and Accessibility, with an **Allow…** button for whichever is missing. They update when you come back from System Settings.
 

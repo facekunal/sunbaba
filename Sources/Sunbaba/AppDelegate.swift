@@ -821,6 +821,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.onRecordShortcut = { [weak self] target in self?.startRecordingShortcut(target) }
         settings.onResetNoteShortcut = { [weak self] in
             guard let self else { return }
+            // There is one recorder: end a recording on either row first.
+            self.cancelRecordingShortcut()
             let result = self.shortcuts.changeNoteShortcut(to: .controlOptionS)
             self.settings.recordingTarget = .note
             switch result {
@@ -846,6 +848,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.onCancelRecording = { [weak self] in self?.cancelRecordingShortcut() }
         settings.onResetShortcut = { [weak self] in
             guard let self else { return }
+            // There is one recorder: end a recording on either row first.
+            self.cancelRecordingShortcut()
             let result = self.shortcuts.change(to: .fn)
             self.settings.recordingTarget = .dictation
             self.settings.recorder = result == .clash ? .clash(Shortcut.fn.displayName) : .idle

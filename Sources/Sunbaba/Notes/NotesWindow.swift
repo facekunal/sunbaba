@@ -166,8 +166,8 @@ private struct NoteEditor: View {
             .focused($isFocused)
             HStack {
                 Spacer()
+                // No Esc for this: one press would throw the text away.
                 Button("Cancel", role: .cancel) { model.draft = nil }
-                    .keyboardShortcut(.cancelAction)
                 Button("Save") { model.saveDraft() }
                     .keyboardShortcut("s", modifiers: .command)
                     .disabled((model.draft?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

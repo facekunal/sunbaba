@@ -427,8 +427,10 @@ private struct ShortcutRow: View {
                             Label(model.shortcut, systemImage: "pencil")
                                 .labelStyle(.titleAndIcon)
                         }
+                        .disabled(model.recorder == .recording)
                         if !model.isFnShortcut {
                             Button("Reset") { model.onResetShortcut?() }
+                                .disabled(model.recorder == .recording)
                         }
                     }
                 }
@@ -498,8 +500,10 @@ private struct NotesSection: View {
                                 Label(model.noteShortcut, systemImage: "pencil")
                                     .labelStyle(.titleAndIcon)
                             }
+                            .disabled(model.recorder == .recording)
                             if !model.isDefaultNoteShortcut {
                                 Button("Reset") { model.onResetNoteShortcut?() }
+                                    .disabled(model.recorder == .recording)
                             }
                         }
                     }
