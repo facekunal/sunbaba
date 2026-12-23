@@ -188,6 +188,8 @@ struct Preferences {
     static let whisperHintsKey = "dictionary.whisperHints"
     static let languagesKey = "transcription.languages"
     static let handsFreeKey = "dictation.handsFree"
+    static let historyKey = "notes.history"
+    static let savesEveryNoteKey = "notes.saveEveryDictation"
     static let productivityCommandsKey = "dictation.productivityCommands"
 
     var defaults: UserDefaults = .standard
@@ -202,6 +204,18 @@ struct Preferences {
     var isHandsFreeEnabled: Bool {
         get { defaults.object(forKey: Self.handsFreeKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.handsFreeKey) }
+    }
+
+    /// The last dictations are kept in History unless turned off.
+    var isHistoryEnabled: Bool {
+        get { defaults.object(forKey: Self.historyKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.historyKey) }
+    }
+
+    /// Every dictation also becomes a note. Off unless turned on.
+    var savesEveryDictationAsNote: Bool {
+        get { defaults.bool(forKey: Self.savesEveryNoteKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.savesEveryNoteKey) }
     }
 
     /// Explicit voice commands are on unless the user turns them off.

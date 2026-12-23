@@ -23,4 +23,19 @@ struct ProductivityCommandTests {
         #expect(ProductivityCommand.parse("DISCARD") == .discard)
         #expect(ProductivityCommand.parse("discard this") == nil)
     }
+
+    @Test func commandsAcceptTheArticlesPeopleSay() {
+        #expect(ProductivityCommand.parse("Save as a note.") == .saveAsNote(text: ""))
+        #expect(ProductivityCommand.parse("Buy milk, save as a note") == .saveAsNote(text: "Buy milk"))
+        #expect(ProductivityCommand.parse("Append to the last note.") == .appendToLastNote(text: ""))
+        #expect(ProductivityCommand.parse("and eggs append to the last note") == .appendToLastNote(text: "and eggs"))
+    }
+
+    @Test func aTrailingCommaAfterACommandIsIgnored() {
+        #expect(ProductivityCommand.parse("Buy milk, save as note,") == .saveAsNote(text: "Buy milk"))
+        #expect(ProductivityCommand.parse("and eggs append to last note,") == .appendToLastNote(text: "and eggs"))
+        #expect(ProductivityCommand.parse("Hello new paragraph,") == .newParagraph(prefix: "Hello"))
+        #expect(ProductivityCommand.parse("New paragraph,") == .newParagraph(prefix: ""))
+        #expect(ProductivityCommand.parse("Discard,") == .discard)
+    }
 }

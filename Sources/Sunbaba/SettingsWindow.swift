@@ -12,10 +12,19 @@ final class SettingsModel: ObservableObject {
         case recording
         /// A plain key, or a combination without ⌘ or ⌃.
         case rejected
+        /// Sunbaba's other shortcut has the one named.
+        case clash(String)
         /// Another app has the shortcut named; the previous one stays.
         case taken(String)
         /// It couldn't be set up; the previous one stays.
         case failed(String)
+    }
+
+    /// Which shortcut the recorder is changing, and whose message shows.
+    enum ShortcutTarget {
+        case dictation
+        /// Saves the last dictation as a note.
+        case note
     }
 
     enum ModelStatus: Equatable {
@@ -71,6 +80,13 @@ final class SettingsModel: ObservableObject {
     /// Why the chosen shortcut isn't the one that works right now.
     @Published var shortcutNote: String?
     @Published var recorder: RecorderState = .idle
+    @Published var recordingTarget: ShortcutTarget = .dictation
+    @Published var noteShortcut = Shortcut.controlOptionS.displayName
+    @Published var isDefaultNoteShortcut = true
+    /// Why the save-as-note shortcut doesn't work, or nil.
+    @Published var noteShortcutNote: String?
+    @Published var isHistoryEnabled = true
+    @Published var savesEveryDictationAsNote = false
 
     @Published var speed: Speed = .auto
     @Published var speedChoices: [SpeedChoice] = []
@@ -101,10 +117,18 @@ final class SettingsModel: ObservableObject {
     @Published var asksAboutSoundAlikes = false
     @Published var givesWhisperHints = false
 
+    /// The app dictation last went to, so its overrides can be added.
+    @Published var dictationApp: AppIdentity?
+    /// Saved app overrides, sorted by name.
+    @Published var appRows: [AppOverrideRow] = []
+
     @Published var microphone: Permission.Status = .notDetermined
     @Published var accessibility: Permission.Status = .denied
 
-    var onRecordShortcut: (() -> Void)?
+    var onRecordShortcut: ((ShortcutTarget) -> Void)?
+    var onResetNoteShortcut: (() -> Void)?
+    var onSetHistoryEnabled: ((Bool) -> Void)?
+    var onSetSavesEveryDictationAsNote: ((Bool) -> Void)?
     var onCancelRecording: (() -> Void)?
     var onResetShortcut: (() -> Void)?
     var onChooseSpeed: ((Speed) -> Void)?
@@ -127,6 +151,10 @@ final class SettingsModel: ObservableObject {
     var onSetFixesNearMisses: ((Bool) -> Void)?
     var onSetAsksAboutSoundAlikes: ((Bool) -> Void)?
     var onSetGivesWhisperHints: ((Bool) -> Void)?
+    var onAddAppOverride: ((AppIdentity) -> Void)?
+    var onSetAppOverride: ((String, AppOverride) -> Void)?
+    var onResetAppOverride: ((String) -> Void)?
+    var onResetAllAppOverrides: (() -> Void)?
 
     /// A model is downloading or loading, so speed can't change yet.
     var isModelBusy: Bool {
@@ -206,7 +234,7 @@ enum LoginItem {
 }
 
 /// A main menu that is never seen (Sunbaba has no menu bar of its own),
-/// so ⌘W, ⌘Q and ⌘, work while the window is in front.
+/// so ⌘W, ⌘Q, ⌘, and the editing keys work while a window is in front.
 enum MainMenu {
     static func make() -> NSMenu {
         let main = NSMenu()
@@ -219,6 +247,20 @@ enum MainMenu {
         appMenu.addItem(withTitle: "Quit Sunbaba", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
+
+        // Without these, ⌘V does nothing in a text field, and pasting a
+        // dictation into a note is a ⌘V.
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        main.addItem(editItem)
 
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
@@ -293,7 +335,9 @@ struct SettingsView: View {
                 StatusHeader(model: model)
             }
             DictationSection(model: model)
+            NotesSection(model: model)
             DictionarySection(model: model)
+            ApplicationsSection(model: model)
             GeneralSection(model: model)
             PermissionsSection(model: model)
         }
@@ -372,19 +416,21 @@ private struct ShortcutRow: View {
         VStack(alignment: .leading, spacing: 4) {
             LabeledContent("Shortcut (hold to talk)") {
                 HStack {
-                    if model.recorder == .recording {
+                    if model.recorder == .recording, model.recordingTarget == .dictation {
                         Text("Press keys…")
                             .foregroundStyle(.secondary)
                         Button("Cancel") { model.onCancelRecording?() }
                     } else {
                         Button {
-                            model.onRecordShortcut?()
+                            model.onRecordShortcut?(.dictation)
                         } label: {
                             Label(model.shortcut, systemImage: "pencil")
                                 .labelStyle(.titleAndIcon)
                         }
+                        .disabled(model.recorder == .recording)
                         if !model.isFnShortcut {
                             Button("Reset") { model.onResetShortcut?() }
+                                .disabled(model.recorder == .recording)
                         }
                     }
                 }
@@ -403,6 +449,7 @@ private struct ShortcutRow: View {
     }
 
     private var recorderMessage: String? {
+        guard model.recordingTarget == .dictation else { return nil }
         switch model.recorder {
         case .idle:
             return nil
@@ -410,11 +457,96 @@ private struct ShortcutRow: View {
             return "Press fn or a right-hand modifier on its own, or a key with ⌘ or ⌃. Esc cancels."
         case .rejected:
             return "Use fn, a right-hand modifier, or a key with ⌘ or ⌃, so it doesn't get in the way of typing."
+        case .clash(let name):
+            return "\(name) saves notes. Still using \(model.shortcut)."
         case .taken(let name):
             return "\(name) is used by another app. Still using \(model.shortcut)."
         case .failed(let name):
             return "Couldn't set up \(name). Still using \(model.shortcut)."
         }
+    }
+}
+
+private struct NotesSection: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section("Notes") {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Keep History", isOn: Binding(
+                    get: { model.isHistoryEnabled },
+                    set: { model.onSetHistoryEnabled?($0) }
+                ))
+                caption("Keeps your last \(NotesStore.historyLimit) dictations on this Mac and drops older ones. Turning it off stops adding to it; Clear History in the Notes window removes what’s there.")
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Save every dictation as a note", isOn: Binding(
+                    get: { model.savesEveryDictationAsNote },
+                    set: { model.onSetSavesEveryDictationAsNote?($0) }
+                ))
+                caption("Off, a dictation becomes a note only when you ask.")
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent("Save last dictation as note") {
+                    HStack {
+                        if isRecording {
+                            Text("Press keys…")
+                                .foregroundStyle(.secondary)
+                            Button("Cancel") { model.onCancelRecording?() }
+                        } else {
+                            Button {
+                                model.onRecordShortcut?(.note)
+                            } label: {
+                                Label(model.noteShortcut, systemImage: "pencil")
+                                    .labelStyle(.titleAndIcon)
+                            }
+                            .disabled(model.recorder == .recording)
+                            if !model.isDefaultNoteShortcut {
+                                Button("Reset") { model.onResetNoteShortcut?() }
+                                    .disabled(model.recorder == .recording)
+                            }
+                        }
+                    }
+                }
+                if let message = recorderMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                if let note = model.noteShortcutNote {
+                    caption(note)
+                }
+            }
+        }
+    }
+
+    private var isRecording: Bool {
+        model.recorder == .recording && model.recordingTarget == .note
+    }
+
+    private var recorderMessage: String? {
+        guard model.recordingTarget == .note else { return nil }
+        switch model.recorder {
+        case .idle:
+            return nil
+        case .recording:
+            return "Press a key with ⌘ or ⌃. Esc cancels."
+        case .rejected:
+            return "Use a key with ⌘ or ⌃."
+        case .clash(let name):
+            return "\(name) is used for dictation. Still using \(model.noteShortcut)."
+        case .taken(let name):
+            return "\(name) is used by another app. Still using \(model.noteShortcut)."
+        case .failed(let name):
+            return "Couldn't set up \(name). Still using \(model.noteShortcut)."
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

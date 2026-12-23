@@ -12,6 +12,8 @@ final class ShortcutController {
         case applied
         /// A plain key, or a combination without ⌘ or ⌃.
         case rejected
+        /// Sunbaba's other shortcut has it.
+        case clash
         /// Another app has it. The previous shortcut stays.
         case taken
         /// It couldn't be registered for another reason. The previous
@@ -28,6 +30,8 @@ final class ShortcutController {
     var onDiscard: (() -> Void)?
     /// Hands-free dictation started or ended.
     var onHandsFreeChange: (() -> Void)?
+    /// The save-as-note shortcut was pressed.
+    var onSaveNote: (() -> Void)?
     /// What's listened for changed, or setting it up failed.
     var onChange: (() -> Void)?
 
@@ -36,6 +40,10 @@ final class ShortcutController {
     private let monitor = ModifierKeyMonitor()
     /// Esc, registered only while hands-free is on, so it can cancel.
     private let escape = HoldToTalkHotKey(id: 2)
+    private let noteStore = ShortcutStore.saveNote()
+    private let noteHotKey = HoldToTalkHotKey(id: 3)
+    /// Why the save-as-note shortcut doesn't work, if it doesn't.
+    private(set) var noteFailure: String?
     private var gesture = DictationGesture()
     private var doubleTapTimer: Timer?
     private(set) var plan: ShortcutPlan?
@@ -47,6 +55,9 @@ final class ShortcutController {
 
     /// The saved shortcut, `fn` by default.
     var configured: Shortcut { store.load() }
+
+    /// The saved save-as-note shortcut, ⌃⌥S by default.
+    var noteShortcut: Shortcut { noteStore.load() }
 
     /// Double-tap to start hands-free. Off, every release pastes.
     var isHandsFreeEnabled: Bool {
@@ -71,6 +82,7 @@ final class ShortcutController {
         monitor.onPress = { [weak self] in self?.perform { $0.press(at: .now) } }
         monitor.onRelease = { [weak self] in self?.perform { $0.release(at: .now) } }
         monitor.onDiscard = { [weak self] in self?.perform { $0.otherKeyPressed() } }
+        noteHotKey.onPress = { [weak self] in self?.onSaveNote?() }
         escape.onPress = { [weak self] in
             Log.hotKey.info("Hands-free cancelled with Esc")
             self?.cancel()
@@ -111,6 +123,7 @@ final class ShortcutController {
         hotKey.unregister()
         monitor.stop()
         escape.unregister()
+        noteHotKey.unregister()
         doubleTapTimer?.invalidate()
         doubleTapTimer = nil
         plan = nil
@@ -139,6 +152,7 @@ final class ShortcutController {
     /// if this wasn't suspended).
     func change(to shortcut: Shortcut) -> ChangeResult {
         guard shortcut.isAllowed else { return .rejected }
+        guard !shortcut.hasSameKeys(as: noteShortcut) else { return .clash }
         let wasSuspended = isSuspended
         suspend()
         defer {
@@ -161,10 +175,52 @@ final class ShortcutController {
         return .applied
     }
 
+    /// Like `change(to:)`, for the save-as-note shortcut.
+    func changeNoteShortcut(to shortcut: Shortcut) -> ChangeResult {
+        guard shortcut.isAllowed, shortcut.modifierKey == nil else { return .rejected }
+        guard shortcut.canSaveNotes(besides: configured) else { return .clash }
+        let wasSuspended = isSuspended
+        suspend()
+        defer {
+            if !wasSuspended { resume() }
+        }
+        do {
+            try noteHotKey.register(shortcut)
+            noteHotKey.unregister()
+        } catch HoldToTalkHotKey.RegistrationError.shortcutInUse {
+            Log.hotKey.error("Shortcut \(shortcut.displayName, privacy: .public) is already in use")
+            return .taken
+        } catch {
+            Log.hotKey.error("Failed to register shortcut: \(String(describing: error), privacy: .public)")
+            return .failed
+        }
+        noteStore.save(shortcut)
+        Log.hotKey.info("Save-as-note shortcut changed to \(shortcut.displayName, privacy: .public)")
+        return .applied
+    }
+
+    private func registerNoteShortcut() {
+        noteHotKey.unregister()
+        let shortcut = noteShortcut
+        // A dictation shortcut chosen before this one existed wins.
+        guard shortcut.canSaveNotes(besides: configured) else {
+            noteFailure = "\(shortcut.displayName) is used for dictation. Choose another."
+            return
+        }
+        do {
+            try noteHotKey.register(shortcut)
+            noteFailure = nil
+        } catch {
+            noteFailure = "Couldn't set up \(shortcut.displayName). Another app may be using it."
+            Log.hotKey.error("Failed to register the save-as-note shortcut: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     private func activate(_ plan: ShortcutPlan) {
         hotKey.unregister()
         monitor.stop()
         defer { onChange?() }
+        registerNoteShortcut()
 
         let shortcut = plan.active
         if let key = shortcut.modifierKey {

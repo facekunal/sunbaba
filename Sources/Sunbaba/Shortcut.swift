@@ -18,6 +18,25 @@ struct Shortcut: Equatable {
         displayName: "⌃⌥Space"
     )
 
+    /// Saves the last dictation as a note, unless changed.
+    static let controlOptionS = Shortcut(
+        keyCode: UInt16(kVK_ANSI_S),
+        modifiers: UInt32(controlKey | optionKey),
+        displayName: "⌃⌥S"
+    )
+
+    /// The same keys, whatever they're called.
+    func hasSameKeys(as other: Shortcut) -> Bool {
+        keyCode == other.keyCode && modifiers == other.modifiers
+    }
+
+    /// The save-as-note shortcut is a key with ⌘ or ⌃: never a modifier on
+    /// its own, and never one that dictation uses or can fall back to.
+    func canSaveNotes(besides dictation: Shortcut) -> Bool {
+        isAllowed && modifierKey == nil
+            && !hasSameKeys(as: dictation) && !hasSameKeys(as: .controlOptionSpace)
+    }
+
     init(keyCode: UInt16, modifiers: UInt32, displayName: String) {
         self.keyCode = keyCode
         self.modifiers = modifiers
@@ -99,18 +118,25 @@ struct ShortcutStore {
     static let key = "shortcut.holdToTalk"
 
     var defaults: UserDefaults = .standard
+    var key = ShortcutStore.key
+    var fallback = Shortcut.fn
 
-    /// `fn` if nothing usable is saved.
+    /// The store for the shortcut that saves the last dictation as a note.
+    static func saveNote(defaults: UserDefaults = .standard) -> ShortcutStore {
+        ShortcutStore(defaults: defaults, key: "shortcut.saveNote", fallback: .controlOptionS)
+    }
+
+    /// `fallback` if nothing usable is saved.
     func load() -> Shortcut {
-        guard let saved = defaults.dictionary(forKey: Self.key),
+        guard let saved = defaults.dictionary(forKey: key),
               let keyCode = (saved["keyCode"] as? Int).flatMap(UInt16.init(exactly:)),
               let modifiers = (saved["modifiers"] as? Int).flatMap(UInt32.init(exactly:))
         else {
-            return .fn
+            return fallback
         }
         let name = saved["name"] as? String ?? "your shortcut"
         let shortcut = Shortcut(keyCode: keyCode, modifiers: modifiers, displayName: name)
-        guard shortcut.isAllowed else { return .fn }
+        guard shortcut.isAllowed else { return fallback }
         return shortcut.modifierKey.map { Shortcut($0) } ?? shortcut
     }
 
@@ -121,7 +147,7 @@ struct ShortcutStore {
                 "modifiers": Int(shortcut.modifiers),
                 "name": shortcut.displayName,
             ] as [String: Any],
-            forKey: Self.key
+            forKey: key
         )
     }
 }

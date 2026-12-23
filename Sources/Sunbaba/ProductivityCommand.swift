@@ -10,19 +10,21 @@ enum ProductivityCommand: Equatable {
     case appendToLastNote(text: String)
 
     /// Parses English commands case-insensitively. A trailing sentence mark
-    /// is allowed. When a command follows other words, those words must be
+    /// or comma is allowed. When a command follows other words, those words must be
     /// separated by whitespace or punctuation; the command itself is never
     /// returned as dictation text.
     static func parse(_ input: String) -> Self? {
         let candidates: [(String, (String) -> Self)] = [
             ("append to last note", { .appendToLastNote(text: $0) }),
+            ("append to the last note", { .appendToLastNote(text: $0) }),
             ("save as note", { .saveAsNote(text: $0) }),
+            ("save as a note", { .saveAsNote(text: $0) }),
             ("new paragraph", { .newParagraph(prefix: $0) }),
             ("discard", { _ in .discard })
         ]
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let punctuation = CharacterSet(charactersIn: ".!?;:")
+        let punctuation = CharacterSet(charactersIn: ",.!?;:")
         let comparable = trimmed.trimmingCharacters(in: punctuation)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = comparable.lowercased()
