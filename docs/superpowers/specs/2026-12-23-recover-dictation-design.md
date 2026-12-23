@@ -20,7 +20,7 @@ is ambiguous. Telegram: no focused element although it has text fields, so "no e
 **Rule, in order:** unknown if keyboard focus is in another app than the front one (Spotlight and similar
 panels). Not editable if the role is a plain control (button, checkbox, radio, pop-up, menu button, slider),
 even when its value is settable. Editable if the role is a text role or the value is settable. Not editable if
-the app is Finder. Everything else (AXGroup, AXWebArea, AXWindow, image, no element, AX error) is unknown and
+the app is Finder (including when Finder reports no focused element). Everything else (AXGroup, AXWebArea, AXWindow, image, no element, AX error) is unknown and
 pastes. So in practice the no-field popup covers Finder and focused controls only.
 
 **Behaviour**

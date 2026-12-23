@@ -79,7 +79,14 @@ enum FocusedFieldReader {
         }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(application, timeout)
-        guard let focused = element(application, kAXFocusedUIElementAttribute) else { return .unknown }
+        var value: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(application, kAXFocusedUIElementAttribute as CFString, &value)
+        // Finder says it has no focused element when nothing there is
+        // selected. Other apps can say so while a field of theirs is in use,
+        // and a timeout or another error says nothing.
+        if error == .noValue, app.bundleIdentifier == "com.apple.finder" { return .notEditable }
+        guard error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .unknown }
+        let focused = value as! AXUIElement
         AXUIElementSetMessagingTimeout(focused, timeout)
 
         var role: CFTypeRef?

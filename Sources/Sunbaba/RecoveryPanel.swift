@@ -102,6 +102,11 @@ final class RecoveryPanelController {
         let timer = Timer(timeInterval: Self.tick, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // Asked each time: no event says the popup appeared, or grew,
+                // under a pointer that was already there.
+                if let frame = self.panel?.frame {
+                    self.countdown.hover(NSMouseInRect(NSEvent.mouseLocation, frame, false))
+                }
                 self.countdown.tick(Self.tick, isPaused: self.isPaused())
                 self.model.fraction = self.countdown.fraction
                 if self.countdown.isExpired { self.close() }
@@ -119,9 +124,7 @@ final class RecoveryPanelController {
             onCopy: { [weak self] in self?.copy() },
             onClose: { [weak self] in self?.close() }
         )
-        let hosting = RecoveryHostingView(rootView: view)
-        hosting.onHover = { [weak self] inside in self?.countdown.hover(inside) }
-        panel.contentView = hosting
+        panel.contentView = RecoveryHostingView(rootView: view)
         self.panel = panel
         return panel
     }
@@ -158,35 +161,9 @@ private final class RecoveryPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Buttons work on the first click and hovering is noticed while another app
-/// is active.
+/// Buttons work on the first click while another app is active.
 private final class RecoveryHostingView: NSHostingView<RecoveryView> {
-    var onHover: ((Bool) -> Void)?
-    private var hoverArea: NSTrackingArea?
-
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverArea { removeTrackingArea(hoverArea) }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self
-        )
-        addTrackingArea(area)
-        hoverArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        if event.trackingArea === hoverArea { onHover?(true) }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        if event.trackingArea === hoverArea { onHover?(false) }
-    }
 }
 
 private struct RecoveryView: View {
