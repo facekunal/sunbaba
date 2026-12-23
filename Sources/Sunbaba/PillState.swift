@@ -14,6 +14,8 @@ enum PillState: Equatable {
     /// A hands-free dictation was pasted into another app than the one in
     /// front when it started.
     case pastedInto(String)
+    /// A productivity command completed without pasting dictation.
+    case productivity(String)
     /// The last dictation didn't reach the cursor, or couldn't start.
     case problem(PillProblem)
 
@@ -34,6 +36,7 @@ enum PillState: Equatable {
         switch result {
         case .done: return .done
         case .pastedInto(let app): return .pastedInto(app)
+        case .productivity(let message): return .productivity(message)
         case .problem(let problem): return .problem(problem)
         case nil: return nil
         }
@@ -43,7 +46,7 @@ enum PillState: Equatable {
     var showsVoiceLevel: Bool {
         switch self {
         case .listening, .handsFree: return true
-        case .transcribing, .done, .pastedInto, .problem: return false
+        case .transcribing, .done, .pastedInto, .productivity, .problem: return false
         }
     }
 
@@ -55,6 +58,7 @@ enum PillState: Equatable {
         case .transcribing: return "Transcribing"
         case .done: return "Pasted"
         case .pastedInto(let app): return "Pasted in \(app)"
+        case .productivity(let message): return message
         case .problem(let problem): return problem.text
         }
     }
@@ -66,6 +70,7 @@ enum PillResult: Equatable {
     /// Pasted, but into another app than the one in front when a
     /// hands-free dictation started.
     case pastedInto(String)
+    case productivity(String)
     case problem(PillProblem)
 
     /// How long the result stays up. "Done" is a glance; the other app's
@@ -73,7 +78,7 @@ enum PillResult: Equatable {
     var duration: Duration {
         switch self {
         case .done: return .milliseconds(800)
-        case .pastedInto: return .seconds(2)
+        case .pastedInto, .productivity: return .seconds(2)
         case .problem: return .seconds(3)
         }
     }
@@ -125,6 +130,7 @@ enum PillProblem: Equatable {
     case modelNotReady
     /// Transcription itself failed.
     case transcriptionFailed
+    case productivityFailed(String)
 
     var text: String {
         switch self {
@@ -134,6 +140,7 @@ enum PillProblem: Equatable {
         case .modelDownloading: return "Speech model is downloading"
         case .modelNotReady: return "Speech model isn't ready"
         case .transcriptionFailed: return "Couldn't transcribe"
+        case .productivityFailed(let message): return message
         }
     }
 }
