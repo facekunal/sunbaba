@@ -292,8 +292,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .newParagraph(let prefix):
             let transcript = Transcriber.Transcript(text: prefix, language: language)
             let (text, _) = await textPipeline.run(transcript, settings: pipelineSettings(effective))
-            guard !text.isEmpty else { pill.show(.productivity("Nothing to paste")); return nil }
-            recordDictation(rawTranscript: prefix, cleanedText: text + "\n")
+            // Said on its own, it's just the line break, which isn't worth
+            // keeping in History.
+            if !text.isEmpty { recordDictation(rawTranscript: prefix, cleanedText: text + "\n") }
             return await insert(text + "\n", dictation: number, handsFreeStartApp: handsFreeStartApp)
         case .saveAsNote(let content):
             guard !content.isEmpty else { pill.show(.productivity("Nothing to save")); return nil }

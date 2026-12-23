@@ -49,7 +49,7 @@ Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, 
 
 **Notes** are only what you ask to keep:
 
-- say "save as note" at the end of a dictation (with voice productivity commands on; "append to last note" adds to the newest note, never to History),
+- say "save as note" at the end of a dictation (with voice productivity commands on; "save as a note" works too, and "append to last note" or "append to the last note" adds to the newest note, never to History),
 - press **⌃⌥S** to save the last dictation (change it under **Notes** in the Sunbaba window),
 - press **New Note** and type, or
 - save one from History.
