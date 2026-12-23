@@ -36,6 +36,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The dictionary file is there but couldn't be read, so it's neither
     /// used nor saved over.
     private var isDictionaryLocked = false
+    private let usageStore = UsageStore()
+    /// Dictations, words and seconds of speech for each day. Only dates and
+    /// numbers, never what was said.
+    private var usage = UsageStats()
+    /// The usage file is there but couldn't be read, so nothing is counted
+    /// or saved over it until the statistics are reset.
+    private var isUsageLocked = false
 
     /// Numbers of the dictations recorded but not yet pasted. More than one
     /// can be in flight if the key is pressed again while the last is
@@ -86,7 +93,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pill.isEnabled = preferences.isPillEnabled
 
         loadDictionary()
+        loadUsage()
         connectSettings()
+
+        // "Today" moves on at local midnight, even with the window open.
+        _ = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshUsage() }
+        }
 
         // Accessibility sends no change notification, so check again
         // whenever Sunbaba comes forward.
@@ -256,7 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(transcript.text.count, privacy: .public) characters")
                 if effective.areProductivityCommandsEnabled,
                    let command = ProductivityCommand.parse(transcript.text) {
-                    if let placed = await self.handle(command, language: transcript.language, dictation: number, effective: effective, handsFreeStartApp: handsFreeStartApp) {
+                    if let placed = await self.handle(command, language: transcript.language, dictation: number, audioSeconds: audio.duration, effective: effective, handsFreeStartApp: handsFreeStartApp) {
                         timings.placed = placed
                     }
                     return
@@ -266,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !text.isEmpty {
                     self.recordDictation(rawTranscript: transcript.text, cleanedText: text)
                     timings.placed = await self.insert(text, dictation: number, handsFreeStartApp: handsFreeStartApp)
+                    self.countDictation(text, seconds: audio.duration)
                 }
             } catch Transcriber.TranscriberError.notReady {
                 Log.transcription.error("Dictation dropped: the speech model isn't ready")
@@ -282,6 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ command: ProductivityCommand,
         language: String?,
         dictation number: Int,
+        audioSeconds: Double,
         effective: DictationSettings,
         handsFreeStartApp: pid_t?
     ) async -> ContinuousClock.Instant? {
@@ -295,7 +314,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Said on its own, it's just the line break, which isn't worth
             // keeping in History.
             if !text.isEmpty { recordDictation(rawTranscript: prefix, cleanedText: text + "\n") }
-            return await insert(text + "\n", dictation: number, handsFreeStartApp: handsFreeStartApp)
+            let placed = await insert(text + "\n", dictation: number, handsFreeStartApp: handsFreeStartApp)
+            // A line break on its own is an empty dictation and isn't counted.
+            countDictation(text, seconds: audioSeconds)
+            return placed
         case .saveAsNote(let content):
             guard !content.isEmpty else { pill.show(.productivity("Nothing to save")); return nil }
             let transcript = Transcriber.Transcript(text: content, language: language)
@@ -584,6 +606,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: - Usage statistics
+
+    private func loadUsage() {
+        do {
+            usage = try usageStore.load()
+            isUsageLocked = false
+            settings.usageError = nil
+        } catch {
+            Log.usage.error("Couldn't read the usage statistics: \(String(describing: error), privacy: .public)")
+            usage = UsageStats()
+            isUsageLocked = true
+            settings.usageError = "Couldn’t read your usage file, so dictations aren’t counted. It’s left as it was, in ~/Library/Application Support/Sunbaba/Usage.json. Reset Statistics starts over."
+        }
+        refreshUsage()
+    }
+
+    /// Counts a dictation whose text was just pasted or copied. Only the
+    /// numbers are kept, and a failure never gets in the way of dictating.
+    private func countDictation(_ text: String, seconds: Double) {
+        guard !isUsageLocked else { return }
+        var counted = usage
+        guard counted.record(text: text, seconds: seconds) else { return }
+        usage = counted
+        do {
+            try usageStore.save(counted)
+        } catch {
+            Log.usage.error("Couldn't save the usage statistics: \(String(describing: error), privacy: .public)")
+        }
+        refreshUsage()
+    }
+
+    private func resetUsage() {
+        do {
+            try usageStore.reset()
+            usage = UsageStats()
+            isUsageLocked = false
+            settings.usageError = nil
+            Log.usage.info("Usage statistics reset")
+        } catch {
+            Log.usage.error("Couldn't reset the usage statistics: \(String(describing: error), privacy: .public)")
+            settings.usageError = "Couldn’t reset your statistics: \(error.localizedDescription)"
+        }
+        refreshUsage()
+    }
+
+    private func refreshUsage() {
+        settings.usage = usage.summary()
+        settings.hasUsage = !usage.isEmpty
+    }
+
     // MARK: - Speech model and speed
 
     /// The model behind each speed on this Mac.
@@ -779,7 +851,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onBecomeKey = { [weak self] in
             self?.refreshPermissions()
             self?.settings.correctionsNote = SelfCorrector.unavailableReason
+            self?.refreshUsage()
         }
+        settings.onResetUsage = { [weak self] in self?.resetUsage() }
         settingsWindow.onClose = { [weak self] in self?.cancelRecordingShortcut() }
         recorder.onFinish = { [weak self] outcome in self?.finishRecordingShortcut(outcome) }
 

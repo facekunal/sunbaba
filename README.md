@@ -34,6 +34,7 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 - **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
 - **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), and the shortcut that saves the last dictation as a note (⌃⌥S). See [Notes and History](#notes-and-history).
+- **Usage:** words, time and dictations for today, the last 7 days and all time, with **Reset Statistics…**. See [Usage statistics](#usage-statistics).
 - **Open at login.**
 - **Permissions:** Microphone and Accessibility, with an **Allow…** button for whichever is missing. They update when you come back from System Settings.
 
@@ -117,6 +118,14 @@ On its own, that fixes how a word is written, not words Whisper mishears. Three 
 - **Give your words to Whisper** passes your words, as one line such as "Sunbaba, Kubernetes, GitHub.", to Whisper as a prompt before each dictation, so it's more likely to hear and spell them right. Words past about 100 tokens are left out, starting from the bottom of the list. This hasn't been measured yet: it may slow transcription a little, and Whisper can sometimes write prompt words into a very short or silent clip.
 
 The list is kept in `~/Library/Application Support/Sunbaba/Dictionary.json` on this Mac, and the log records only how many words were changed or checked, never which.
+
+### Usage statistics
+
+Under **Usage** in the window, Sunbaba shows how many words you've dictated, for how long and in how many dictations, for today, the last 7 days (today and the six days before it) and all time. A new day starts at local midnight.
+
+A dictation counts once its text is pasted, or copied when Accessibility isn't allowed, whether you held the shortcut or used hands-free. One thrown away (Esc, another key, or "discard that"), one with nothing to paste, one that failed, and one saved as a note by voice don't count. Words are counted in the final text, after cleanup and the dictionary, so "don't" and "e-mail" are one word each and punctuation, including the Hindi danda (।), isn't a word. This works the same for English, Hindi in Devanagari and the two mixed. The time is how long each recording was.
+
+Only the date and three numbers for each day are kept, in `~/Library/Application Support/Sunbaba/Usage.json` on this Mac: no text, audio or app names, and nothing is sent anywhere. **Reset Statistics…** asks first, then deletes that file so every count is zero. If the file can't be read, nothing is counted or written over it until you reset.
 
 ### Permissions
 
