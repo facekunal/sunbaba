@@ -19,7 +19,7 @@ scripts/build-app.sh          # builds build/Sunbaba.app
 open build/Sunbaba.app
 ```
 
-A small myna icon (a bird with voice bars at its beak) appears in the menu bar. Its menu shows the shortcut, **Open Sunbaba…** (⌘,) and Quit. The app has no Dock icon.
+A small myna icon (a bird with voice bars at its beak) appears in the menu bar. Its menu shows the shortcut, **Open Sunbaba…** (⌘,), **Notes…** (⌘N) and Quit. The app has no Dock icon.
 
 ### The window
 
@@ -39,6 +39,17 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 A small red dot on the menu bar icon means a model is downloading or something needs attention (a missing permission, a failed download, or a shortcut that couldn't be set up). "Open Sunbaba…" then shows a warning or a download arrow.
 
 Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, hold **Control-Option-Space** (⌃⌥Space) instead. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
+
+### Notes
+
+Everything you dictate is kept in **Notes…** (⌘N), newest first: what was heard, the text that was pasted, and the app it went into. Notes open without starting a dictation.
+
+- **Search** matches words in a note's text, ignoring case, and the date menu narrows the list to today, the last 7 days or the last 30 days.
+- **Copy** puts the selected note on the clipboard. **Show what was said** shows the raw transcript, which cleanup never changes.
+- **Delete** asks first, then removes the note for good, search results included.
+- **Export…** writes every note to one JSON file, and **Import…** adds the notes in such a file, skipping the ones already there.
+
+Notes live in a SQLite database at `~/Library/Application Support/Sunbaba/Notes.sqlite`. Only text is written there, never audio, and the text is never logged.
 
 ### Hands-free
 
