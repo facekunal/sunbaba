@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
     private lazy var notes = NotesModel(store: notesStore)
     private var keeper = DictationKeeper()
+    private let recovery = RecoveryPanelController()
+    /// The paste-last shortcut is being handled.
+    private var isPastingLast = false
     private lazy var notesWindow = NotesWindowController(model: notes)
     /// Cleanup and the dictionary, shared with the audio eval.
     private lazy var textPipeline = TextPipeline(corrector: corrector)
@@ -75,6 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         observeFrontmostApp()
         shortcuts.onSaveNote = { [weak self] in self?.saveLastDictation() }
+        shortcuts.onPasteLast = { [weak self] in self?.pasteLastDictation() }
+        recovery.isPaused = { [weak self] in self?.audioCapture.isCapturing ?? false }
         notes.onClearHistory = { [weak self] in self?.keeper.forget() }
         shortcuts.onStart = { [weak self] in self?.startDictation() }
         shortcuts.onStop = { [weak self] in self?.stopDictation() }
@@ -164,6 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func stopDictation() {
         Log.hotKey.info("Hold-to-talk released")
         var timings = DictationTimings(released: .now)
+        // Where the text is meant to go, whatever comes forward later.
+        let target = PasteTarget(NSWorkspace.shared.frontmostApplication)
         let startApp = handsFreeStartApp
         handsFreeStartApp = nil
         guard let audio = audioCapture.stop() else {
@@ -182,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timings.micStopped = .now
         // Only the length is logged, never the audio itself.
         Log.audio.info("Microphone released after \(audio.duration, format: .fixed(precision: 2), privacy: .public) s (\(audio.samples.count, privacy: .public) samples)")
-        transcribe(audio, timings: timings, effective: currentSettings, handsFreeStartApp: startApp)
+        transcribe(audio, timings: timings, effective: currentSettings, target: target, handsFreeStartApp: startApp)
     }
 
     /// Stops the microphone and throws the audio away, when another key was
@@ -236,7 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// `effective` is the settings for the app the dictation went to, taken
     /// at release.
-    private func transcribe(_ audio: CapturedAudio, timings: DictationTimings, effective: DictationSettings, handsFreeStartApp: pid_t? = nil) {
+    private func transcribe(_ audio: CapturedAudio, timings: DictationTimings, effective: DictationSettings, target: PasteTarget?, handsFreeStartApp: pid_t? = nil) {
         let number = timings.number
         dictationsInFlight.insert(number)
         updateIndicator()
@@ -256,7 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(transcript.text.count, privacy: .public) characters")
                 if effective.areProductivityCommandsEnabled,
                    let command = ProductivityCommand.parse(transcript.text) {
-                    if let placed = await self.handle(command, language: transcript.language, dictation: number, effective: effective, handsFreeStartApp: handsFreeStartApp) {
+                    if let placed = await self.handle(command, language: transcript.language, dictation: number, effective: effective, target: target, handsFreeStartApp: handsFreeStartApp) {
                         timings.placed = placed
                     }
                     return
@@ -264,8 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let (text, _) = await self.textPipeline.run(transcript, settings: self.pipelineSettings(effective))
                 timings.cleaned = .now
                 if !text.isEmpty {
-                    self.recordDictation(rawTranscript: transcript.text, cleanedText: text)
-                    timings.placed = await self.insert(text, dictation: number, handsFreeStartApp: handsFreeStartApp)
+                    self.recordDictation(rawTranscript: transcript.text, cleanedText: text, target: target)
+                    timings.placed = await self.insert(text, into: target, dictation: number, handsFreeStartApp: handsFreeStartApp)
                 }
             } catch Transcriber.TranscriberError.notReady {
                 Log.transcription.error("Dictation dropped: the speech model isn't ready")
@@ -283,6 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         language: String?,
         dictation number: Int,
         effective: DictationSettings,
+        target: PasteTarget?,
         handsFreeStartApp: pid_t?
     ) async -> ContinuousClock.Instant? {
         switch command {
@@ -294,14 +302,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let (text, _) = await textPipeline.run(transcript, settings: pipelineSettings(effective))
             // Said on its own, it's just the line break, which isn't worth
             // keeping in History.
-            if !text.isEmpty { recordDictation(rawTranscript: prefix, cleanedText: text + "\n") }
-            return await insert(text + "\n", dictation: number, handsFreeStartApp: handsFreeStartApp)
+            if !text.isEmpty { recordDictation(rawTranscript: prefix, cleanedText: text + "\n", target: target) }
+            return await insert(text + "\n", into: target, dictation: number, handsFreeStartApp: handsFreeStartApp)
         case .saveAsNote(let content):
             guard !content.isEmpty else { pill.show(.productivity("Nothing to save")); return nil }
             let transcript = Transcriber.Transcript(text: content, language: language)
             let (text, _) = await textPipeline.run(transcript, settings: pipelineSettings(effective))
             guard !text.isEmpty else { pill.show(.productivity("Nothing to save")); return nil }
-            guard saveNote(rawTranscript: content, cleanedText: text) else {
+            guard saveNote(rawTranscript: content, cleanedText: text, target: target) else {
                 pill.show(.problem(.productivityFailed("Notes aren't available")))
                 return nil
             }
@@ -487,9 +495,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Pastes or copies the text, and returns when it reached the cursor
-    /// or the clipboard, for the latency log.
-    private func insert(_ text: String, dictation number: Int, handsFreeStartApp: pid_t?) async -> ContinuousClock.Instant {
-        let outcome = await textInserter.insert(text) { [weak self] in
+    /// or the clipboard, for the latency log. Nil if it was held back and
+    /// shown in the recovery popup instead.
+    @discardableResult
+    private func insert(_ text: String, into target: PasteTarget?, dictation number: Int?, handsFreeStartApp: pid_t?) async -> ContinuousClock.Instant? {
+        let outcome = await textInserter.insert(text, into: target) { [weak self] in
             // Command-V just went out: say so now, not after the clipboard
             // restore wait. After hands-free, also say if the text went
             // to another app than the one in front at the start.
@@ -499,7 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 self?.pill.show(.done)
             }
-            self?.finishDictation(number)
+            if let number { self?.finishDictation(number) }
         }
         switch outcome {
         case .pasted(let sentAt):
@@ -511,27 +521,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pill.show(.problem(.copiedOnly))
             refreshPermissions()
             return copiedAt
+        case .held(let reason):
+            // Neither the text nor the app names are logged.
+            Log.transcription.info("Held back \(text.count, privacy: .public) characters: \(reason == .noTextField ? "no text field" : "app changed", privacy: .public)")
+            if let number { finishDictation(number) }
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                pill.show(.problem(.notPasted))
+            } else {
+                let shortcut = shortcuts.pasteFailure == nil ? shortcuts.pasteShortcut.displayName : nil
+                recovery.show(text, reason: reason, pasteShortcut: shortcut)
+            }
+            return nil
+        }
+    }
+
+    /// The paste-last-dictation shortcut: pastes into whatever is in front.
+    private func pasteLastDictation() {
+        // The last one isn't in yet; don't paste the one before it.
+        guard dictationsInFlight.isEmpty, !audioCapture.isCapturing else {
+            pill.show(.problem(.productivityFailed("Still transcribing. Try again.")))
+            return
+        }
+        guard !isPastingLast, !textInserter.isBusy else { return }
+        let dictation: Note?
+        do {
+            dictation = try keeper.lastDictation(in: notesStore, keepsHistory: preferences.isHistoryEnabled)
+        } catch {
+            Log.notes.error("Couldn't read History: \(String(describing: error), privacy: .public)")
+            dictation = nil
+        }
+        guard let dictation else {
+            pill.show(.problem(.productivityFailed("Nothing to paste")))
+            return
+        }
+        isPastingLast = true
+        Task { @MainActor in
+            defer { self.isPastingLast = false }
+            // The shortcut's own keys must be up, or the app may see them
+            // along with Command-V.
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !NSEvent.modifierFlags.isDisjoint(with: [.control, .option, .shift, .command]),
+                  ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            self.recovery.close()
+            await self.insert(dictation.cleanedText, into: nil, dictation: nil, handsFreeStartApp: nil)
         }
     }
 
     // MARK: - Notes
 
-    private func dictation(rawTranscript: String, cleanedText: String) -> Note {
+    private func dictation(rawTranscript: String, cleanedText: String, target: PasteTarget?) -> Note {
         Note(
             rawTranscript: rawTranscript,
             cleanedText: cleanedText,
-            sourceApplication: NSWorkspace.shared.frontmostApplication?.localizedName
+            sourceApplication: target?.name ?? NSWorkspace.shared.frontmostApplication?.localizedName
         )
     }
 
-    /// Keeps a pasted dictation in History, and in Notes too if every one is
+    /// Keeps a dictation in History, and in Notes too if every one is
     /// saved. Only text is stored, never audio. A failure here is logged and
     /// never gets in the way of the dictation.
-    private func recordDictation(rawTranscript: String, cleanedText: String) {
+    private func recordDictation(rawTranscript: String, cleanedText: String, target: PasteTarget?) {
+        let dictation = dictation(rawTranscript: rawTranscript, cleanedText: cleanedText, target: target)
+        keeper.remember(dictation)
         guard let notesStore = notesStore else { return }
         do {
             try keeper.record(
-                dictation(rawTranscript: rawTranscript, cleanedText: cleanedText),
+                dictation,
                 in: notesStore,
                 keepsHistory: preferences.isHistoryEnabled,
                 savesEveryNote: preferences.savesEveryDictationAsNote
@@ -543,10 +600,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Saves a dictation as a note because the user said to.
-    private func saveNote(rawTranscript: String, cleanedText: String) -> Bool {
+    private func saveNote(rawTranscript: String, cleanedText: String, target: PasteTarget?) -> Bool {
+        let dictation = dictation(rawTranscript: rawTranscript, cleanedText: cleanedText, target: target)
+        keeper.remember(dictation)
         guard let notesStore = notesStore else { return false }
         do {
-            try keeper.saveAsNote(dictation(rawTranscript: rawTranscript, cleanedText: cleanedText), in: notesStore)
+            try keeper.saveAsNote(dictation, in: notesStore)
             // Only the length is logged, never the text.
             Log.notes.info("Saved a note of \(cleanedText.count, privacy: .public) characters")
             notes.reload()
@@ -723,6 +782,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.noteShortcut = shortcuts.noteShortcut.displayName
         settings.isDefaultNoteShortcut = shortcuts.noteShortcut.hasSameKeys(as: .controlOptionS)
         settings.noteShortcutNote = shortcuts.noteFailure
+        settings.pasteShortcut = shortcuts.pasteShortcut.displayName
+        settings.isDefaultPasteShortcut = shortcuts.pasteShortcut.hasSameKeys(as: .controlOptionV)
+        settings.pasteShortcutNote = shortcuts.pasteFailure
         if let plan = shortcuts.plan {
             settings.activeShortcut = plan.active.displayName
             settings.shortcutNote = plan.active == plan.configured
@@ -750,9 +812,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .rejected:
             settings.recorder = .rejected
         case .captured(let shortcut):
-            let result = settings.recordingTarget == .dictation
-                ? shortcuts.change(to: shortcut)
-                : shortcuts.changeNoteShortcut(to: shortcut)
+            let result: ShortcutController.ChangeResult
+            switch settings.recordingTarget {
+            case .dictation: result = shortcuts.change(to: shortcut)
+            case .note: result = shortcuts.changeNoteShortcut(to: shortcut)
+            case .paste: result = shortcuts.changePasteShortcut(to: shortcut)
+            }
             switch result {
             case .applied: settings.recorder = .idle
             case .rejected: settings.recorder = .rejected
@@ -770,6 +835,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recorder.stop()
         settings.recorder = .idle
         shortcuts.resume()
+        shortcutChanged()
+    }
+
+    private func resetShortcut(
+        _ target: SettingsModel.ShortcutTarget,
+        to shortcut: Shortcut,
+        change: (ShortcutController, Shortcut) -> ShortcutController.ChangeResult
+    ) {
+        // There is one recorder: end a recording on any row first.
+        cancelRecordingShortcut()
+        let result = change(shortcuts, shortcut)
+        settings.recordingTarget = target
+        switch result {
+        case .applied, .rejected: settings.recorder = .idle
+        case .clash: settings.recorder = .clash(shortcut.displayName)
+        case .taken: settings.recorder = .taken(shortcut.displayName)
+        case .failed: settings.recorder = .failed(shortcut.displayName)
+        }
         shortcutChanged()
     }
 
@@ -821,18 +904,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.correctionsNote = SelfCorrector.unavailableReason
         settings.onRecordShortcut = { [weak self] target in self?.startRecordingShortcut(target) }
         settings.onResetNoteShortcut = { [weak self] in
-            guard let self else { return }
-            // There is one recorder: end a recording on either row first.
-            self.cancelRecordingShortcut()
-            let result = self.shortcuts.changeNoteShortcut(to: .controlOptionS)
-            self.settings.recordingTarget = .note
-            switch result {
-            case .applied, .rejected: self.settings.recorder = .idle
-            case .clash: self.settings.recorder = .clash(Shortcut.controlOptionS.displayName)
-            case .taken: self.settings.recorder = .taken(Shortcut.controlOptionS.displayName)
-            case .failed: self.settings.recorder = .failed(Shortcut.controlOptionS.displayName)
-            }
-            self.shortcutChanged()
+            self?.resetShortcut(.note, to: .controlOptionS) { $0.changeNoteShortcut(to: $1) }
+        }
+        settings.onResetPasteShortcut = { [weak self] in
+            self?.resetShortcut(.paste, to: .controlOptionV) { $0.changePasteShortcut(to: $1) }
         }
         settings.isHistoryEnabled = preferences.isHistoryEnabled
         settings.onSetHistoryEnabled = { [weak self] enabled in

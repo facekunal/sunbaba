@@ -177,6 +177,24 @@ struct HistoryTests {
         #expect(!Shortcut(ModifierKey.rightCommand).canSaveNotes(besides: fn))
     }
 
+    @Test func thePasteShortcutCannotTakeOtherKeys() {
+        let fn = Shortcut.fn
+
+        #expect(Shortcut.controlOptionV.canPasteLast(besides: fn, savingNotes: .controlOptionS))
+        #expect(!Shortcut.controlOptionV.canPasteLast(besides: .controlOptionV, savingNotes: .controlOptionS))
+        #expect(!Shortcut.controlOptionS.canPasteLast(besides: fn, savingNotes: .controlOptionS))
+        #expect(!Shortcut.controlOptionSpace.canPasteLast(besides: fn, savingNotes: .controlOptionS))
+    }
+
+    @Test func theLastDictationIsKeptWithoutADatabase() throws {
+        var keeper = DictationKeeper()
+        #expect(try keeper.lastDictation(in: nil, keepsHistory: true) == nil)
+
+        keeper.remember(Note(rawTranscript: "hello", cleanedText: "Hello."))
+
+        #expect(try keeper.lastDictation(in: nil, keepsHistory: false)?.cleanedText == "Hello.")
+    }
+
     @Test func historyIsOnAndSavingEverythingIsOffByDefault() throws {
         let name = "SunbabaHistoryTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -186,5 +204,6 @@ struct HistoryTests {
         #expect(preferences.isHistoryEnabled)
         #expect(!preferences.savesEveryDictationAsNote)
         #expect(ShortcutStore.saveNote(defaults: defaults).load() == .controlOptionS)
+        #expect(ShortcutStore.pasteLast(defaults: defaults).load() == .controlOptionV)
     }
 }
