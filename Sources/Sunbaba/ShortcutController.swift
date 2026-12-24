@@ -34,6 +34,10 @@ final class ShortcutController {
     var onSaveNote: (() -> Void)?
     /// The paste-last-dictation shortcut was pressed.
     var onPasteLast: (() -> Void)?
+    /// The command shortcut was pressed: open the microphone.
+    var onCommandStart: (() -> Void)?
+    /// The command shortcut was let go: transcribe and run it.
+    var onCommandStop: (() -> Void)?
     /// What's listened for changed, or setting it up failed.
     var onChange: (() -> Void)?
 
@@ -50,6 +54,11 @@ final class ShortcutController {
     private let pasteHotKey = HoldToTalkHotKey(id: 4)
     /// Why the paste-last shortcut doesn't work, if it doesn't.
     private(set) var pasteFailure: String?
+    private let commandStore = ShortcutStore.command()
+    private let commandHotKey = HoldToTalkHotKey(id: 5)
+    /// Why the command shortcut doesn't work, if it doesn't.
+    private(set) var commandFailure: String?
+    private var commandHold = CommandHold()
     private var gesture = DictationGesture()
     private var doubleTapTimer: Timer?
     private(set) var plan: ShortcutPlan?
@@ -67,6 +76,19 @@ final class ShortcutController {
 
     /// The saved paste-last shortcut, ⌃⌥V by default.
     var pasteShortcut: Shortcut { pasteStore.load() }
+
+    /// The saved command shortcut, ⌃⌥C by default.
+    var commandShortcut: Shortcut { commandStore.load() }
+
+    /// The command shortcut is only registered while this is on.
+    var isCommandModeEnabled = false {
+        didSet {
+            guard isCommandModeEnabled != oldValue, !isSuspended, plan != nil else { return }
+            discardCommand()
+            registerCommandShortcut()
+            onChange?()
+        }
+    }
 
     /// Double-tap to start hands-free. Off, every release pastes.
     var isHandsFreeEnabled: Bool {
@@ -86,13 +108,15 @@ final class ShortcutController {
     }
 
     init() {
-        hotKey.onPress = { [weak self] in self?.perform { $0.press(at: .now) } }
+        hotKey.onPress = { [weak self] in self?.dictationPressed() }
         hotKey.onRelease = { [weak self] in self?.perform { $0.release(at: .now) } }
-        monitor.onPress = { [weak self] in self?.perform { $0.press(at: .now) } }
+        monitor.onPress = { [weak self] in self?.dictationPressed() }
         monitor.onRelease = { [weak self] in self?.perform { $0.release(at: .now) } }
         monitor.onDiscard = { [weak self] in self?.perform { $0.otherKeyPressed() } }
         noteHotKey.onPress = { [weak self] in self?.onSaveNote?() }
         pasteHotKey.onPress = { [weak self] in self?.onPasteLast?() }
+        commandHotKey.onPress = { [weak self] in self?.commandPressed() }
+        commandHotKey.onRelease = { [weak self] in self?.commandReleased() }
         escape.onPress = { [weak self] in
             Log.hotKey.info("Hands-free cancelled with Esc")
             self?.cancel()
@@ -120,7 +144,7 @@ final class ShortcutController {
         // Switching mid-hold or mid-hands-free would lose the release or
         // the stopping tap and leave the microphone open, so wait for the
         // next call.
-        if wanted != plan, !hotKey.isHeld, !monitor.isHeld, !gesture.isBusy {
+        if wanted != plan, !hotKey.isHeld, !monitor.isHeld, !gesture.isBusy, !commandHold.isHeld {
             plan = wanted
             activate(wanted)
         }
@@ -135,6 +159,8 @@ final class ShortcutController {
         escape.unregister()
         noteHotKey.unregister()
         pasteHotKey.unregister()
+        discardCommand()
+        commandHotKey.unregister()
         doubleTapTimer?.invalidate()
         doubleTapTimer = nil
         plan = nil
@@ -163,7 +189,8 @@ final class ShortcutController {
     /// if this wasn't suspended).
     func change(to shortcut: Shortcut) -> ChangeResult {
         guard shortcut.isAllowed else { return .rejected }
-        guard !shortcut.hasSameKeys(as: noteShortcut), !shortcut.hasSameKeys(as: pasteShortcut) else { return .clash }
+        guard !shortcut.hasSameKeys(as: noteShortcut), !shortcut.hasSameKeys(as: pasteShortcut),
+              !isCommandKey(shortcut) else { return .clash }
         let wasSuspended = isSuspended
         suspend()
         defer {
@@ -190,15 +217,68 @@ final class ShortcutController {
     func changeNoteShortcut(to shortcut: Shortcut) -> ChangeResult {
         guard shortcut.isAllowed, shortcut.modifierKey == nil else { return .rejected }
         guard shortcut.canSaveNotes(besides: configured),
-              !shortcut.hasSameKeys(as: pasteShortcut) else { return .clash }
+              !shortcut.hasSameKeys(as: pasteShortcut), !isCommandKey(shortcut) else { return .clash }
         return changeAction(to: shortcut, hotKey: noteHotKey, store: noteStore, name: "Save-as-note")
     }
 
     /// Like `change(to:)`, for the paste-last shortcut.
     func changePasteShortcut(to shortcut: Shortcut) -> ChangeResult {
         guard shortcut.isAllowed, shortcut.modifierKey == nil else { return .rejected }
-        guard shortcut.canPasteLast(besides: configured, savingNotes: noteShortcut) else { return .clash }
+        guard shortcut.canPasteLast(besides: configured, savingNotes: noteShortcut),
+              !isCommandKey(shortcut) else { return .clash }
         return changeAction(to: shortcut, hotKey: pasteHotKey, store: pasteStore, name: "Paste-last")
+    }
+
+    /// Like `change(to:)`, for the command shortcut.
+    func changeCommandShortcut(to shortcut: Shortcut) -> ChangeResult {
+        guard shortcut.isAllowed, shortcut.modifierKey == nil else { return .rejected }
+        guard shortcut.canRunCommands(besides: configured, savingNotes: noteShortcut, pasting: pasteShortcut) else { return .clash }
+        return changeAction(to: shortcut, hotKey: commandHotKey, store: commandStore, name: "Command")
+    }
+
+    /// The command shortcut only holds on to its keys while it's in use.
+    private func isCommandKey(_ shortcut: Shortcut) -> Bool {
+        isCommandModeEnabled && shortcut.hasSameKeys(as: commandShortcut)
+    }
+
+    private func registerCommandShortcut() {
+        commandHotKey.unregister()
+        commandFailure = nil
+        guard isCommandModeEnabled else { return }
+        let shortcut = commandShortcut
+        // Shortcuts chosen for anything else win.
+        let usedBy = shortcut.hasSameKeys(as: noteShortcut) ? "saving notes"
+            : shortcut.hasSameKeys(as: pasteShortcut) ? "pasting the last dictation"
+            : "dictation"
+        commandFailure = register(
+            shortcut, on: commandHotKey,
+            isFree: shortcut.canRunCommands(besides: configured, savingNotes: noteShortcut, pasting: pasteShortcut),
+            usedBy: usedBy
+        )
+    }
+
+    private func dictationPressed() {
+        // The command shortcut has the microphone.
+        guard !commandHold.isHeld else { return }
+        perform { $0.press(at: .now) }
+    }
+
+    private func commandPressed() {
+        var interrupted = false
+        perform {
+            guard let actions = commandHold.press(interrupting: &$0) else { return [] }
+            interrupted = true
+            return actions
+        }
+        if interrupted { onCommandStart?() }
+    }
+
+    private func commandReleased() {
+        if commandHold.end() { onCommandStop?() }
+    }
+
+    private func discardCommand() {
+        if commandHold.end() { onDiscard?() }
     }
 
     private func changeAction(to shortcut: Shortcut, hotKey: HoldToTalkHotKey, store: ShortcutStore, name: String) -> ChangeResult {
@@ -261,6 +341,7 @@ final class ShortcutController {
         defer { onChange?() }
         registerNoteShortcut()
         registerPasteShortcut()
+        registerCommandShortcut()
 
         let shortcut = plan.active
         if let key = shortcut.modifierKey {

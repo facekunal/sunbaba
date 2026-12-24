@@ -32,6 +32,13 @@ struct Shortcut: Equatable {
         displayName: "⌃⌥V"
     )
 
+    /// Holds to speak a command, unless changed.
+    static let controlOptionC = Shortcut(
+        keyCode: UInt16(kVK_ANSI_C),
+        modifiers: UInt32(controlKey | optionKey),
+        displayName: "⌃⌥C"
+    )
+
     /// The same keys, whatever they're called.
     func hasSameKeys(as other: Shortcut) -> Bool {
         keyCode == other.keyCode && modifiers == other.modifiers
@@ -47,6 +54,11 @@ struct Shortcut: Equatable {
     /// Like `canSaveNotes`, and saving notes keeps its keys too.
     func canPasteLast(besides dictation: Shortcut, savingNotes: Shortcut) -> Bool {
         canSaveNotes(besides: dictation) && !hasSameKeys(as: savingNotes)
+    }
+
+    /// Like `canPasteLast`, and pasting keeps its keys too.
+    func canRunCommands(besides dictation: Shortcut, savingNotes: Shortcut, pasting: Shortcut) -> Bool {
+        canPasteLast(besides: dictation, savingNotes: savingNotes) && !hasSameKeys(as: pasting)
     }
 
     init(keyCode: UInt16, modifiers: UInt32, displayName: String) {
@@ -141,6 +153,11 @@ struct ShortcutStore {
     /// The store for the shortcut that pastes the last dictation.
     static func pasteLast(defaults: UserDefaults = .standard) -> ShortcutStore {
         ShortcutStore(defaults: defaults, key: "shortcut.pasteLast", fallback: .controlOptionV)
+    }
+
+    /// The store for the hold-to-talk command shortcut.
+    static func command(defaults: UserDefaults = .standard) -> ShortcutStore {
+        ShortcutStore(defaults: defaults, key: "shortcut.command", fallback: .controlOptionC)
     }
 
     /// `fallback` if nothing usable is saved.
