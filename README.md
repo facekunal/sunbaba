@@ -52,6 +52,7 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 - **Languages:** Auto, or the languages you dictate in. See [Languages](#languages).
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
 - **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
+- **Voice commands:** off by default. Open apps and run Shortcuts by voice. See [Voice commands](#voice-commands).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
 - **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), the shortcut that saves the last dictation as a note (⌃⌥S) and the one that pastes it again (⌃⌥V). See [Notes and History](#notes-and-history).
 - **Usage:** words, time and dictations for today, the last 7 days and all time, with **Reset Statistics…**. See [Usage statistics](#usage-statistics).
@@ -94,6 +95,19 @@ For long dictation, double-tap the shortcut (for example `fn` `fn`) and talk wit
 While it's on, the pill shows the bars, "Tap fn to stop" and the time so far. A dictation can be up to 10 minutes long: from 9 minutes the pill shows when it will stop, and at 10 minutes it stops and pastes what was said. The text goes where the cursor is when it stops, and the pill names the app if that isn't the one that was in front at the start. While hands-free is on, Esc goes only to Sunbaba. As with holding, the audio stays in memory, the microphone is released when it stops, and logs record lengths and timings only.
 
 A tap is shorter than 0.3 seconds, and a double-tap is a second press within 0.4 seconds of the first tap. If pressing the shortcut twice also starts macOS Dictation, change Dictation's shortcut in System Settings > Keyboard. Hands-free can be turned off in the window; every release then pastes, as before.
+
+### Voice commands
+
+Turn on **Open apps and run Shortcuts by voice** in the window, then hold the command shortcut (⌃⌥C unless you change it) and say:
+
+- "**open** Safari", to open an installed app or bring it forward,
+- "**run** Morning Routine", to run one of your macOS Shortcuts.
+
+Command mode has its own shortcut, so ordinary dictation is never treated as a command, and what you say to it is never pasted, kept in History or Notes, or counted. It is transcribed on this Mac, in English. The pill says what was opened or run, or why nothing was.
+
+Names are matched ignoring case, punctuation and spacing, and with **Fix near misses** on, your personal dictionary helps with misheard words. If nothing or more than one thing matches, nothing runs. A Shortcut can do anything it was built to do, including sending or deleting things, so only the ones you switch on under **Shortcuts you can run by voice** run; none are on to begin with. Apps are found in Applications, your own Applications folder and the system's, plus Finder. A Shortcut may need the network itself; the rest works offline. The log records the kind of command, how it went and times, never names or what was said.
+
+While hands-free dictation is on, the command shortcut does nothing.
 
 ### The on-screen pill
 

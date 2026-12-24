@@ -53,6 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// can be in flight if the key is pressed again while the last is
     /// transcribing.
     private var dictationsInFlight: Set<Int> = []
+    /// Voice commands being turned into text. Apart from dictations, which
+    /// pasting and saving the last one wait for.
+    private var commandsInFlight = 0
+    private lazy var commandRunner = CommandRunner { [weak self] result in self?.pill.show(result) }
     /// True from the start of loading a speech model until it's ready or
     /// has failed.
     private var isLoadingModel = false
@@ -98,6 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.onDiscard = { [weak self] in self?.discardDictation() }
         shortcuts.onHandsFreeChange = { [weak self] in self?.handsFreeChanged() }
         shortcuts.onChange = { [weak self] in self?.shortcutChanged() }
+        shortcuts.onCommandStart = { [weak self] in self?.startDictation() }
+        shortcuts.onCommandStop = { [weak self] in self?.stopCommand() }
+        shortcuts.isCommandModeEnabled = preferences.isCommandModeEnabled
 
         pill.level = { [weak self] in self?.audioCapture.voiceLevel ?? 0 }
         pill.isEnabled = preferences.isPillEnabled
@@ -200,12 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Nothing was recording, so say why. Only on a real release: fn
             // also goes down for fn-arrow, and a dialog then would take the
             // keystroke.
-            if Permission.microphone.status == .denied {
-                Task { @MainActor in
-                    await PermissionRequester.explain(.microphone)
-                    self.refreshPermissions()
-                }
-            }
+            explainMicrophoneIfDenied()
             return
         }
         timings.micStopped = .now
@@ -222,6 +224,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Log.hotKey.info("Recording discarded")
         _ = audioCapture.stop()
         updateIndicator()
+    }
+
+    private func explainMicrophoneIfDenied() {
+        guard Permission.microphone.status == .denied else { return }
+        Task { @MainActor in
+            await PermissionRequester.explain(.microphone)
+            self.refreshPermissions()
+        }
+    }
+
+    // MARK: - Voice commands
+
+    /// Runs what was said with the command shortcut held. It is never
+    /// pasted, kept in History or Notes, or counted.
+    private func stopCommand() {
+        guard let audio = audioCapture.stop() else {
+            updateIndicator()
+            explainMicrophoneIfDenied()
+            return
+        }
+        // A command that waited for a model could run long after it was said.
+        guard hasModel else {
+            updateIndicator()
+            pill.show(.problem(isDownloadingModel ? .modelDownloading : .modelNotReady))
+            return
+        }
+        commandsInFlight += 1
+        updateIndicator()
+        Task { @MainActor in
+            let started = ContinuousClock.now
+            var heard: Transcriber.Transcript?
+            do {
+                await self.transcriber.setPromptWords(self.preferences.givesWhisperHints && !self.isDictionaryLocked ? self.dictionary.enabledWords : [])
+                // "Open" and "run" are English, whatever dictation is in.
+                heard = try await self.transcriber.transcribe(audio, languages: ["en"])
+            } catch {
+                Log.command.error("Couldn't transcribe a command: \(String(describing: error), privacy: .public)")
+                self.pill.show(.problem(.transcriptionFailed))
+            }
+            self.commandsInFlight -= 1
+            self.updateIndicator()
+            // Turned off while the command was being transcribed.
+            guard let heard, self.preferences.isCommandModeEnabled else { return }
+            let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
+            Log.command.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of command audio in \(elapsed, privacy: .public) ms")
+            guard let command = VoiceCommand.parse(heard.text) else {
+                Log.command.info("Command: \(CommandRefusal.notUnderstood.kind, privacy: .public)")
+                self.pill.show(.problem(.productivityFailed(CommandRefusal.notUnderstood.message)))
+                return
+            }
+            await self.commandRunner.perform(
+                command,
+                corrected: self.correctedName(command.name),
+                allowedShortcuts: self.preferences.voiceShortcutIDs
+            )
+        }
+    }
+
+    /// `name` with the personal dictionary's near misses fixed, or nil if
+    /// that's off or changes nothing.
+    private func correctedName(_ name: String) -> String? {
+        guard preferences.fixesNearMisses, !isDictionaryLocked else { return nil }
+        let candidates = textPipeline.nearMisses.candidates(in: name) { SpellCheck.isKnownWord($0, language: "en") }
+        let corrected = NearMissMatcher.apply(candidates.filter(\.isClose), to: name)
+        return corrected == name ? nil : corrected
+    }
+
+    /// Lists the user's Shortcuts for the window, while command mode is on.
+    private func refreshVoiceShortcuts() {
+        guard preferences.isCommandModeEnabled else { return }
+        Task { @MainActor in
+            do {
+                let shortcuts = try await ShortcutsCLI.list()
+                self.settings.voiceShortcuts = shortcuts.sorted {
+                    $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                }
+                self.settings.voiceShortcutsError = nil
+            } catch {
+                Log.command.error("Couldn't list Shortcuts for the window")
+                self.settings.voiceShortcutsError = "Couldn’t list your Shortcuts."
+            }
+        }
     }
 
     // MARK: - Hands-free
@@ -883,6 +967,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.pasteShortcut = shortcuts.pasteShortcut.displayName
         settings.isDefaultPasteShortcut = shortcuts.pasteShortcut.hasSameKeys(as: .controlOptionV)
         settings.pasteShortcutNote = shortcuts.pasteFailure
+        settings.commandShortcut = shortcuts.commandShortcut.displayName
+        settings.isDefaultCommandShortcut = shortcuts.commandShortcut.hasSameKeys(as: .controlOptionC)
+        settings.commandShortcutNote = shortcuts.commandFailure
         if let plan = shortcuts.plan {
             settings.activeShortcut = plan.active.displayName
             settings.shortcutNote = plan.active == plan.configured
@@ -915,6 +1002,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .dictation: result = shortcuts.change(to: shortcut)
             case .note: result = shortcuts.changeNoteShortcut(to: shortcut)
             case .paste: result = shortcuts.changePasteShortcut(to: shortcut)
+            case .command: result = shortcuts.changeCommandShortcut(to: shortcut)
             }
             switch result {
             case .applied: settings.recorder = .idle
@@ -961,8 +1049,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.refreshPermissions()
             self?.settings.correctionsNote = SelfCorrector.unavailableReason
             self?.refreshUsage()
+            self?.refreshVoiceShortcuts()
         }
         settings.onResetUsage = { [weak self] in self?.resetUsage() }
+        settings.isCommandModeEnabled = preferences.isCommandModeEnabled
+        settings.allowedShortcutIDs = preferences.voiceShortcutIDs
+        settings.onSetCommandModeEnabled = { [weak self] enabled in
+            guard let self else { return }
+            self.cancelRecordingShortcut()
+            self.preferences.isCommandModeEnabled = enabled
+            self.settings.isCommandModeEnabled = enabled
+            self.shortcuts.isCommandModeEnabled = enabled
+            self.refreshVoiceShortcuts()
+        }
+        settings.onSetShortcutAllowed = { [weak self] id, isAllowed in
+            guard let self else { return }
+            var allowed = self.preferences.voiceShortcutIDs
+            if isAllowed { allowed.insert(id) } else { allowed.remove(id) }
+            self.preferences.voiceShortcutIDs = allowed
+            self.settings.allowedShortcutIDs = allowed
+        }
+        settings.onResetCommandShortcut = { [weak self] in
+            self?.resetShortcut(.command, to: .controlOptionC) { $0.changeCommandShortcut(to: $1) }
+        }
         settingsWindow.onClose = { [weak self] in self?.cancelRecordingShortcut() }
         recorder.onFinish = { [weak self] outcome in self?.finishRecordingShortcut(outcome) }
 
@@ -1137,7 +1246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateIndicator() {
         pill.update(
             isListening: audioCapture.isCapturing,
-            pendingTranscriptions: dictationsInFlight.count,
+            pendingTranscriptions: dictationsInFlight.count + commandsInFlight,
             handsFree: handsFreeStatus
         )
         let health = AppHealth(

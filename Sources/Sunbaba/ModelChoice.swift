@@ -191,6 +191,8 @@ struct Preferences {
     static let historyKey = "notes.history"
     static let savesEveryNoteKey = "notes.saveEveryDictation"
     static let productivityCommandsKey = "dictation.productivityCommands"
+    static let commandModeKey = "command.enabled"
+    static let voiceShortcutsKey = "command.allowedShortcuts"
 
     var defaults: UserDefaults = .standard
 
@@ -222,6 +224,19 @@ struct Preferences {
     var areProductivityCommandsEnabled: Bool {
         get { defaults.object(forKey: Self.productivityCommandsKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.productivityCommandsKey) }
+    }
+
+    /// Opening apps and running Shortcuts by voice. Off unless turned on.
+    var isCommandModeEnabled: Bool {
+        get { defaults.bool(forKey: Self.commandModeKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.commandModeKey) }
+    }
+
+    /// Identifiers of the Shortcuts that may be run by voice. None until
+    /// the user switches them on.
+    var voiceShortcutIDs: Set<String> {
+        get { Set(defaults.stringArray(forKey: Self.voiceShortcutsKey) ?? []) }
+        nonmutating set { defaults.set(newValue.sorted(), forKey: Self.voiceShortcutsKey) }
     }
 
     /// The on-screen pill. On unless turned off.

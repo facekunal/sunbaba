@@ -128,6 +128,18 @@ struct DictationGesture {
         }
     }
 
+    /// The command shortcut was pressed: a hold, or a tap waiting for a
+    /// second one, gives up the microphone. Hands-free carries on.
+    mutating func interrupt() -> [Action] {
+        switch state {
+        case .held, .tapped:
+            state = .idle
+            return [.discard]
+        case .idle, .handsFree, .waitingForRelease:
+            return []
+        }
+    }
+
     /// The double-tap window after a tap ended with no second tap.
     mutating func doubleTapWindowEnded() -> [Action] {
         guard case .tapped = state else { return [] }
@@ -176,5 +188,25 @@ struct DictationGesture {
         case .idle, .waitingForRelease:
             return []
         }
+    }
+}
+
+/// Keeps the command shortcut and dictation off the one microphone at the
+/// same time, so command speech is never pasted.
+struct CommandHold {
+    private(set) var isHeld = false
+
+    /// What dictation has to do before the command records, or nil if the
+    /// press is ignored because hands-free is on.
+    mutating func press(interrupting gesture: inout DictationGesture) -> [DictationGesture.Action]? {
+        guard !isHeld, !gesture.isHandsFree else { return nil }
+        isHeld = true
+        return gesture.interrupt()
+    }
+
+    /// Whether a command was being recorded.
+    mutating func end() -> Bool {
+        defer { isHeld = false }
+        return isHeld
     }
 }

@@ -27,6 +27,8 @@ final class SettingsModel: ObservableObject {
         case note
         /// Pastes the last dictation.
         case paste
+        /// Holds to speak a command.
+        case command
     }
 
     enum ModelStatus: Equatable {
@@ -91,6 +93,15 @@ final class SettingsModel: ObservableObject {
     @Published var isDefaultPasteShortcut = true
     /// Why the paste-last shortcut doesn't work, or nil.
     @Published var pasteShortcutNote: String?
+    @Published var isCommandModeEnabled = false
+    @Published var commandShortcut = Shortcut.controlOptionC.displayName
+    @Published var isDefaultCommandShortcut = true
+    /// Why the command shortcut doesn't work, or nil.
+    @Published var commandShortcutNote: String?
+    /// The user's Shortcuts, and which may be run by voice.
+    @Published var voiceShortcuts: [VoiceShortcut] = []
+    @Published var allowedShortcutIDs: Set<String> = []
+    @Published var voiceShortcutsError: String?
     @Published var isHistoryEnabled = true
     @Published var savesEveryDictationAsNote = false
     /// Dictations, words and time for today, the last 7 days and all time.
@@ -141,6 +152,9 @@ final class SettingsModel: ObservableObject {
     var onResetNoteShortcut: (() -> Void)?
     var onResetPasteShortcut: (() -> Void)?
     var onSetHistoryEnabled: ((Bool) -> Void)?
+    var onSetCommandModeEnabled: ((Bool) -> Void)?
+    var onSetShortcutAllowed: ((String, Bool) -> Void)?
+    var onResetCommandShortcut: (() -> Void)?
     var onSetSavesEveryDictationAsNote: ((Bool) -> Void)?
     var onResetUsage: (() -> Void)?
     var onCancelRecording: (() -> Void)?
@@ -349,6 +363,7 @@ struct SettingsView: View {
                 StatusHeader(model: model)
             }
             DictationSection(model: model)
+            VoiceCommandsSection(model: model)
             NotesSection(model: model)
             UsageSection(model: model)
             DictionarySection(model: model)
@@ -473,7 +488,8 @@ private struct ShortcutRow: View {
         case .rejected:
             return "Use fn, a right-hand modifier, or a key with ⌘ or ⌃, so it doesn't get in the way of typing."
         case .clash(let name):
-            let use = name == model.pasteShortcut ? "pastes the last dictation" : "saves notes"
+            let use = name == model.pasteShortcut ? "pastes the last dictation"
+                : name == model.noteShortcut ? "saves notes" : "is for commands"
             return "\(name) \(use). Still using \(model.shortcut)."
         case .taken(let name):
             return "\(name) is used by another app. Still using \(model.shortcut)."
@@ -556,7 +572,56 @@ private struct ActionShortcutRow: View {
     private func use(of name: String) -> String {
         if target != .note, name == model.noteShortcut { return "saving notes" }
         if target != .paste, name == model.pasteShortcut { return "pasting the last dictation" }
+        if target != .command, model.isCommandModeEnabled, name == model.commandShortcut { return "voice commands" }
         return "dictation"
+    }
+}
+
+private struct VoiceCommandsSection: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section("Voice commands") {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Open apps and run Shortcuts by voice", isOn: Binding(
+                    get: { model.isCommandModeEnabled },
+                    set: { model.onSetCommandModeEnabled?($0) }
+                ))
+                caption("Hold the command shortcut and say “open Safari” or “run” and a Shortcut’s name, in English. What you say is never pasted or kept.")
+            }
+            if model.isCommandModeEnabled {
+                ActionShortcutRow(
+                    model: model,
+                    target: .command,
+                    title: "Command shortcut (hold to talk)",
+                    shortcut: model.commandShortcut,
+                    isDefault: model.isDefaultCommandShortcut,
+                    note: model.commandShortcutNote,
+                    onReset: { model.onResetCommandShortcut?() }
+                )
+                DisclosureGroup("Shortcuts you can run by voice") {
+                    if let error = model.voiceShortcutsError {
+                        caption(error)
+                    } else if model.voiceShortcuts.isEmpty {
+                        caption("No Shortcuts found. Make one in the Shortcuts app.")
+                    }
+                    ForEach(model.voiceShortcuts) { shortcut in
+                        Toggle(shortcut.name, isOn: Binding(
+                            get: { model.allowedShortcutIDs.contains(shortcut.id) },
+                            set: { model.onSetShortcutAllowed?(shortcut.id, $0) }
+                        ))
+                    }
+                }
+                caption("A Shortcut can send or delete things, and a name can be misheard, so only the ones you switch on here run.")
+            }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
