@@ -115,6 +115,18 @@ Add `Kubernetes` and `Sunbaba` to the list. The three switches under it start of
 - [ ] With Whisper hints on, tap the shortcut without speaking, and record two seconds of silence: no dictionary words should be pasted. Note how often they are, if at all.
 - [ ] With Whisper hints on, run section 5's 10-second latency check and compare the transcribe step with hints off.
 
+## 4d. Recovering a dictation that wasn't pasted
+
+- [ ] Click the empty desktop, dictate: a popup shows the text. The app in front keeps the focus, and the clipboard is unchanged until **Copy** is clicked. The first click on Copy works.
+- [ ] The popup closes after about 10 seconds, and stays while the pointer is over it.
+- [ ] Dictate into one app and switch to another before the text is ready: nothing is pasted, and the popup names both apps.
+- [ ] Hands-free: switching apps while talking still pastes, with "Pasted in …".
+- [ ] Click into a text field and press **⌃⌥V**: the last dictation is pasted, also with Keep History off. The clipboard is put back.
+- [ ] Press ⌃⌥V with Spotlight open: it pastes into Spotlight, with no popup.
+- [ ] Renaming a file in Finder, dictate: it pastes.
+- [ ] A normal paste shows no popup, including into VS Code, a browser and a chat app.
+- [ ] With the Sunbaba note editor in front, dictation pastes into it.
+
 ## 5. Latency on a 10-second clip
 
 1. In Terminal, show only timings: `log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'`.

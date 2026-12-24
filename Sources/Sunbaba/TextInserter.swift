@@ -17,6 +17,8 @@ final class TextInserter {
         case pasted(sentAt: ContinuousClock.Instant)
         /// Accessibility isn't allowed, so the text was only copied.
         case copiedOnly
+        /// Nothing was pasted and the clipboard wasn't touched.
+        case held(PasteHold)
     }
 
     /// How long the target app gets to read the clipboard before it is
@@ -28,11 +30,23 @@ final class TextInserter {
     private static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
 
     private var hasAskedForAccessibility = false
+    /// An insert still holds the clipboard.
+    private(set) var isBusy = false
 
     /// Pastes `text` at the cursor. `onSent` is called as soon as
     /// Command-V goes out, before the wait to restore the clipboard, so the
     /// pill can say "Pasted" without that delay.
-    func insert(_ text: String, onSent: (() -> Void)? = nil) async -> Outcome {
+    ///
+    /// Inserts take turns, so one can't save another's temporary text as the
+    /// clipboard to put back. `target` is the app the text is meant for; nil
+    /// pastes into whatever is in front.
+    func insert(_ text: String, into target: PasteTarget? = nil, onSent: (() -> Void)? = nil) async -> Outcome {
+        while isBusy {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        isBusy = true
+        defer { isBusy = false }
+
         let pasteboard = NSPasteboard.general
 
         guard AXIsProcessTrusted() else {
@@ -40,6 +54,14 @@ final class TextInserter {
             pasteboard.setString(text, forType: .string)
             askForAccessibilityOnce()
             return .copiedOnly
+        }
+
+        // Checked last, right before the clipboard is touched.
+        let front = NSWorkspace.shared.frontmostApplication
+        if let reason = PasteHold.reason(target: target, front: PasteTarget(front), field: {
+            FocusedFieldReader.read(of: front)
+        }) {
+            return .held(reason)
         }
 
         let saved = Self.snapshot(of: pasteboard)

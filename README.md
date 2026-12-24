@@ -53,13 +53,19 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
 - **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
-- **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), and the shortcut that saves the last dictation as a note (⌃⌥S). See [Notes and History](#notes-and-history).
+- **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), the shortcut that saves the last dictation as a note (⌃⌥S) and the one that pastes it again (⌃⌥V). See [Notes and History](#notes-and-history).
 - **Open at login.**
 - **Permissions:** Microphone and Accessibility, with an **Allow…** button for whichever is missing. They update when you come back from System Settings.
 
 A small red dot on the menu bar icon means a model is downloading or something needs attention (a missing permission, a failed download, or a shortcut that couldn't be set up). "Open Sunbaba…" then shows a warning or a download arrow.
 
 Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, hold **Control-Option-Space** (⌃⌥Space) instead. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
+
+### If the text couldn't be pasted
+
+A small popup above the bottom of the screen shows the text with a **Copy** button when the app in front changed after you let go (or stopped hands-free), or when there is clearly no text field: the desktop or a Finder window, or a focused button or similar control. It closes after 10 seconds, waits while the pointer is over it, and never takes keyboard focus. The clipboard is left alone until you click Copy.
+
+Many apps (VS Code and Telegram among them) don't tell macOS whether a text field is focused, so Sunbaba pastes there as usual. **⌃⌥V** pastes your last dictation again, wherever the cursor is now, even with History off (change it under **Notes** in the window). Until you quit, the last one is kept in memory.
 
 ### Notes and History
 
