@@ -271,6 +271,7 @@ enum MainMenu {
         let appMenu = NSMenu(title: "Sunbaba")
         appMenu.addItem(withTitle: "Open Sunbaba…", action: #selector(AppDelegate.openWindow(_:)), keyEquivalent: ",")
         appMenu.addItem(withTitle: "Notes…", action: #selector(AppDelegate.openNotes(_:)), keyEquivalent: "n")
+        appMenu.addItem(withTitle: "Setup Guide…", action: #selector(AppDelegate.openSetupGuide(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Sunbaba", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -439,7 +440,7 @@ private struct DictationSection: View {
     }
 }
 
-private struct ShortcutRow: View {
+struct ShortcutRow: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
@@ -1166,7 +1167,7 @@ private struct DictionaryRow: View {
     }
 }
 
-private struct ModelStatusRow: View {
+struct ModelStatusRow: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
@@ -1256,7 +1257,7 @@ private struct PermissionsSection: View {
     }
 }
 
-private struct PermissionRow: View {
+struct PermissionRow: View {
     let permission: Permission
     let status: Permission.Status
     let onAllow: () -> Void

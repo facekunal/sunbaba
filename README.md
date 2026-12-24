@@ -39,7 +39,13 @@ scripts/build-app.sh          # builds build/Sunbaba.app
 open build/Sunbaba.app
 ```
 
-A small myna icon (a bird with voice bars at its beak) appears in the menu bar. Its menu shows the shortcut, **Open Sunbaba…** (⌘,), **Notes…** (⌘N) and Quit. The app has no Dock icon.
+A small myna icon (a bird with voice bars at its beak) appears in the menu bar. Its menu shows the shortcut, **Open Sunbaba…** (⌘,), **Notes…** (⌘N), **Setup Guide…** and Quit. The app has no Dock icon.
+
+### First-run setup
+
+On a new install, a short guide opens at launch: what Sunbaba does, the Microphone and Accessibility permissions, the shortcut (with the `fn` / 🌐 key setting), the speech model download, a box to try dictating into, and pointers to hands-free, languages, cleanup and the dictionary. You can skip it at any step. It opens again from **Setup Guide…** in the menu.
+
+The try-it box works before Accessibility is allowed; pasting into other apps needs it. The guide doesn't open by itself again once you close it, and it doesn't open on a Mac that already has a speech model downloaded.
 
 ### The window
 
