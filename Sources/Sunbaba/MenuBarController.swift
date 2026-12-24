@@ -21,6 +21,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onOpenWindow: (() -> Void)?
     /// Called when "Notes…" is chosen.
     var onOpenNotes: (() -> Void)?
+    /// Called when "Setup Guide…" is chosen.
+    var onOpenSetupGuide: (() -> Void)?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -49,6 +51,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         notesItem.action = #selector(notesChosen(_:))
         notesItem.target = self
         menu.addItem(notesItem)
+
+        let guideItem = NSMenuItem(title: "Setup Guide…", action: #selector(guideChosen(_:)), keyEquivalent: "")
+        guideItem.target = self
+        menu.addItem(guideItem)
 
         menu.addItem(.separator())
 
@@ -121,6 +127,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func notesChosen(_ sender: NSMenuItem) {
         onOpenNotes?()
+    }
+
+    @objc private func guideChosen(_ sender: NSMenuItem) {
+        onOpenSetupGuide?()
     }
 
     /// A red dot at the icon's top right. It sits on top of the template

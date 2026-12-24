@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dictationApp: AppIdentity?
     private let settings = SettingsModel()
     private lazy var settingsWindow = SettingsWindowController(model: settings)
+    private lazy var setupGuide = SetupGuideWindowController(settings: settings)
     private let recorder = ShortcutRecorderController()
     private let dictionaryStore = PersonalDictionaryStore()
     private var dictionary = PersonalDictionary()
@@ -84,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.onMenuWillOpen = { [weak self] in self?.refreshPermissions() }
         menuBar.onOpenWindow = { [weak self] in self?.openWindow(nil) }
         menuBar.onOpenNotes = { [weak self] in self?.openNotes(nil) }
+        menuBar.onOpenSetupGuide = { [weak self] in self?.openSetupGuide(nil) }
 
         observeFrontmostApp()
         shortcuts.onSaveNote = { [weak self] in self?.saveLastDictation() }
@@ -129,7 +131,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshPermissions()
         refreshSpeedChoices()
         refreshLoginItem()
+        // Decided before the model loads, which is what tells a new install
+        // from an existing one.
+        let opensGuide = SetupGuide.opensAtLaunch(preferences, models: ModelFolderStore())
         loadSpeechModel()
+        if opensGuide {
+            openSetupGuide(nil)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -148,6 +156,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Shows the Notes window: saved notes and recent dictations.
     @objc func openNotes(_ sender: Any?) {
         notesWindow.show()
+    }
+
+    /// Shows the first-run guide, from the start unless it's already open.
+    @objc func openSetupGuide(_ sender: Any?) {
+        refreshPermissions()
+        setupGuide.show()
     }
 
     // MARK: - Dictation
@@ -176,12 +190,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
                 Log.audio.error("Microphone access is denied")
                 self.pill.show(.problem(.microphoneOff))
+                self.setupGuide.report(.problem("Microphone access is off. Go back and allow it."))
                 // Nothing is recording, so don't wait for a second tap or
                 // a tap to stop. A hold still ends on its release.
                 self.shortcuts.cancel()
             } catch {
                 Log.audio.error("Couldn't start microphone capture: \(String(describing: error), privacy: .public)")
                 self.pill.show(.problem(.microphoneFailed))
+                self.setupGuide.report(.problem("The microphone couldn't start. Try again."))
                 self.shortcuts.cancel()
             }
             self.updateIndicator()
@@ -296,13 +312,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let id = self.recordDictation(rawTranscript: transcript.text, cleanedText: text, target: target)
                     let dictation = HeldDictation(id: id, text: text, seconds: audio.duration)
                     timings.placed = await self.insert(text, into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: dictation)
+                } else {
+                    self.setupGuide.report(.nothingHeard)
                 }
             } catch Transcriber.TranscriberError.notReady {
                 Log.transcription.error("Dictation dropped: the speech model isn't ready")
                 self.pill.show(.problem(self.isDownloadingModel ? .modelDownloading : .modelNotReady))
+                self.setupGuide.report(.problem("The speech model isn't ready yet."))
             } catch {
                 Log.transcription.error("Transcription failed: \(String(describing: error), privacy: .public)")
                 self.pill.show(.problem(.transcriptionFailed))
+                self.setupGuide.report(.problem("Couldn't transcribe that. Try again."))
             }
             // `audio` goes out of scope here; it was never written to disk.
         }
@@ -532,6 +552,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// shortcut. Nil for text that is already counted or never is.
     @discardableResult
     private func insert(_ text: String, into target: PasteTarget?, dictation number: Int?, handsFreeStartApp: pid_t?, counting: HeldDictation?) async -> ContinuousClock.Instant? {
+        if setupGuide.takesDictation(for: target) {
+            setupGuide.receive(text)
+            pill.show(.done)
+            if let number { finishDictation(number) }
+            if let counting { countDelivered(counting) }
+            return ContinuousClock.now
+        }
         let outcome = await textInserter.insert(text, into: target) { [weak self] in
             // Command-V just went out: say so now, not after the clipboard
             // restore wait. After hands-free, also say if the text went
@@ -963,6 +990,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.refreshUsage()
         }
         settings.onResetUsage = { [weak self] in self?.resetUsage() }
+        setupGuide.onBecomeKey = { [weak self] in self?.refreshPermissions() }
+        setupGuide.onPoll = { [weak self] in self?.refreshChangedPermissions() }
+        setupGuide.onStepChange = { [weak self] in self?.cancelRecordingShortcut() }
+        setupGuide.onClose = { [weak self] in
+            self?.cancelRecordingShortcut()
+            self?.preferences.setupGuide = .finished
+        }
+        setupGuide.onOpenWindow = { [weak self] in self?.openWindow(nil) }
         settingsWindow.onClose = { [weak self] in self?.cancelRecordingShortcut() }
         recorder.onFinish = { [weak self] outcome in self?.finishRecordingShortcut(outcome) }
 
@@ -1128,6 +1163,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Log.permissions.debug("Missing permissions: \(names, privacy: .public)")
         }
         updateIndicator()
+    }
+
+    /// Refreshes only if a permission was turned on or off since the last
+    /// look. The guide asks about once a second, because Sunbaba isn't
+    /// told while System Settings is in front.
+    private func refreshChangedPermissions() {
+        guard settings.microphone != Permission.microphone.status
+            || settings.accessibility != Permission.accessibility.status
+        else { return }
+        refreshPermissions()
     }
 
     /// The pill shows listening and transcribing; the red dot, the

@@ -161,6 +161,12 @@ struct ModelFolderStore {
         return saved
     }
 
+    /// Whether any model has ever been downloaded on this Mac.
+    var hasDownloadedModel: Bool {
+        !(defaults.dictionary(forKey: Self.key) ?? [:]).isEmpty
+            || defaults.string(forKey: Self.legacyFolderKey) != nil
+    }
+
     func remember(_ folder: String, for variant: String) {
         var folders = (defaults.dictionary(forKey: Self.key) as? [String: String]) ?? [:]
         if let legacyVariant = defaults.string(forKey: Self.legacyVariantKey),
@@ -191,6 +197,7 @@ struct Preferences {
     static let historyKey = "notes.history"
     static let savesEveryNoteKey = "notes.saveEveryDictation"
     static let productivityCommandsKey = "dictation.productivityCommands"
+    static let setupGuideKey = "setupGuide.state"
 
     var defaults: UserDefaults = .standard
 
@@ -198,6 +205,13 @@ struct Preferences {
     var speed: Speed {
         get { defaults.string(forKey: Self.speedKey).flatMap(Speed.init(rawValue:)) ?? .auto }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.speedKey) }
+    }
+
+    /// Where the first-run guide stands. Nil until the first launch has
+    /// decided.
+    var setupGuide: SetupGuide.State? {
+        get { defaults.string(forKey: Self.setupGuideKey).flatMap(SetupGuide.State.init(rawValue:)) }
+        nonmutating set { defaults.set(newValue?.rawValue, forKey: Self.setupGuideKey) }
     }
 
     /// Double-tap the shortcut for hands-free dictation. On unless turned off.

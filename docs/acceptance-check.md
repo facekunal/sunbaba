@@ -39,6 +39,11 @@ The build is signed ad hoc, so macOS can treat each rebuild as a new app. If pas
 ## 3. First launch
 
 1. `open build/Sunbaba.app`. In Finder, `build/Sunbaba.app` should show the myna app icon (a bird on a mint rounded square), not the generic app icon. If Finder still shows the old one, run `touch build/Sunbaba.app`.
+   The **Sunbaba Setup** window opens by itself at step 1 of 6. Check, then close it and carry on:
+   - On the permissions step, each row changes to Allowed within a second or two of turning it on in System Settings, without a restart.
+   - On the try-it step, hold the shortcut and speak: the text appears in the box and "Dictation works." shows, with or without Accessibility.
+   - After closing it and relaunching, it doesn't open again. **Setup Guide…** in the menu opens it at step 1.
+   - To go through the steps below from a clean state afterwards, repeat part 2.
 2. The menu bar icon should be the myna (a small bird with voice bars) with a small red dot just above the bars, not covering them, and "Open Sunbaba…" in its menu should have a warning icon (permissions are missing). Choose it: the window comes to the front and shows "Downloading speech model…" with a rising percentage, then "Loading speech model…". Note how long the download took (the log line "Model downloaded in … s").
 3. The window's Permissions should show Microphone and Accessibility with Allow… buttons. Click Allow… for Microphone only and allow it in macOS's prompt. The row should say Allowed.
 4. Click Keyboard Settings… in the window and set "Press 🌐 key to" to "Do Nothing".
