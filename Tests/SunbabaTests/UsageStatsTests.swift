@@ -275,3 +275,37 @@ struct UsageFormatTests {
         #expect(UsageFormat.duration(-3) == "0 s")
     }
 }
+
+struct UncountedDictationTests {
+    private let first = HeldDictation(id: UUID(), text: "send the report", seconds: 2)
+    private let second = HeldDictation(id: UUID(), text: "thanks", seconds: 1)
+
+    @Test func aHeldDictationWaitsUntilDelivered() {
+        var uncounted = UncountedDictation()
+        #expect(uncounted.waiting(first.id) == nil)
+        uncounted.hold(first)
+        #expect(uncounted.waiting(first.id) == first)
+    }
+
+    @Test func aDeliveredDictationIsNotCountedAgain() {
+        var uncounted = UncountedDictation()
+        uncounted.hold(first)
+        uncounted.delivered(first.id)
+        #expect(uncounted.waiting(first.id) == nil)
+    }
+
+    @Test func deliveringAnotherDictationLeavesTheHeldOne() {
+        var uncounted = UncountedDictation()
+        uncounted.hold(first)
+        uncounted.delivered(second.id)
+        #expect(uncounted.waiting(first.id) == first)
+    }
+
+    @Test func aNewerHeldDictationReplacesTheOlder() {
+        var uncounted = UncountedDictation()
+        uncounted.hold(first)
+        uncounted.hold(second)
+        #expect(uncounted.waiting(first.id) == nil)
+        #expect(uncounted.waiting(second.id) == second)
+    }
+}

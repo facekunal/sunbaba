@@ -115,7 +115,19 @@ Add `Kubernetes` and `Sunbaba` to the list. The three switches under it start of
 - [ ] With Whisper hints on, tap the shortcut without speaking, and record two seconds of silence: no dictionary words should be pasted. Note how often they are, if at all.
 - [ ] With Whisper hints on, run section 5's 10-second latency check and compare the transcribe step with hints off.
 
-## 4d. Usage statistics
+## 4d. Recovering a dictation that wasn't pasted
+
+- [ ] Click the empty desktop, dictate: a popup shows the text. The app in front keeps the focus, and the clipboard is unchanged until **Copy** is clicked. The first click on Copy works.
+- [ ] The popup closes after about 10 seconds, and stays while the pointer is over it.
+- [ ] Dictate into one app and switch to another before the text is ready: nothing is pasted, and the popup names both apps.
+- [ ] Hands-free: switching apps while talking still pastes, with "Pasted in …".
+- [ ] Click into a text field and press **⌃⌥V**: the last dictation is pasted, also with Keep History off. The clipboard is put back.
+- [ ] Press ⌃⌥V with Spotlight open: it pastes into Spotlight, with no popup.
+- [ ] Renaming a file in Finder, dictate: it pastes.
+- [ ] A normal paste shows no popup, including into VS Code, a browser and a chat app.
+- [ ] With the Sunbaba note editor in front, dictation pastes into it.
+
+## 4e. Usage statistics
 
 Open the window and find **Usage**. On a first run every count is 0 and **Reset Statistics…** is greyed out.
 
@@ -127,6 +139,7 @@ Open the window and find **Usage**. On a first run every count is 0 and **Reset 
 - [ ] Open `~/Library/Application Support/Sunbaba/Usage.json`: it holds only dates and numbers, none of the words you said.
 - [ ] Click **Reset Statistics…** and Cancel: nothing changes. Click it again and Reset: every count is 0 and the file is gone.
 - [ ] Leave the window open past midnight, or set the Mac's clock forward a day: Today goes back to 0 and Last 7 days keeps yesterday.
+- [ ] Click the empty desktop and dictate, so the popup shows: the counts don't change until you click **Copy** or paste it with ⌃⌥V, then go up once. Doing both, or pasting again, adds nothing more.
 
 ## 5. Latency on a 10-second clip
 

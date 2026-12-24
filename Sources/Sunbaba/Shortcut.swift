@@ -25,6 +25,13 @@ struct Shortcut: Equatable {
         displayName: "⌃⌥S"
     )
 
+    /// Pastes the last dictation, unless changed.
+    static let controlOptionV = Shortcut(
+        keyCode: UInt16(kVK_ANSI_V),
+        modifiers: UInt32(controlKey | optionKey),
+        displayName: "⌃⌥V"
+    )
+
     /// The same keys, whatever they're called.
     func hasSameKeys(as other: Shortcut) -> Bool {
         keyCode == other.keyCode && modifiers == other.modifiers
@@ -35,6 +42,11 @@ struct Shortcut: Equatable {
     func canSaveNotes(besides dictation: Shortcut) -> Bool {
         isAllowed && modifierKey == nil
             && !hasSameKeys(as: dictation) && !hasSameKeys(as: .controlOptionSpace)
+    }
+
+    /// Like `canSaveNotes`, and saving notes keeps its keys too.
+    func canPasteLast(besides dictation: Shortcut, savingNotes: Shortcut) -> Bool {
+        canSaveNotes(besides: dictation) && !hasSameKeys(as: savingNotes)
     }
 
     init(keyCode: UInt16, modifiers: UInt32, displayName: String) {
@@ -124,6 +136,11 @@ struct ShortcutStore {
     /// The store for the shortcut that saves the last dictation as a note.
     static func saveNote(defaults: UserDefaults = .standard) -> ShortcutStore {
         ShortcutStore(defaults: defaults, key: "shortcut.saveNote", fallback: .controlOptionS)
+    }
+
+    /// The store for the shortcut that pastes the last dictation.
+    static func pasteLast(defaults: UserDefaults = .standard) -> ShortcutStore {
+        ShortcutStore(defaults: defaults, key: "shortcut.pasteLast", fallback: .controlOptionV)
     }
 
     /// `fallback` if nothing usable is saved.

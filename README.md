@@ -8,6 +8,26 @@
 # sunbaba
 Local-first voice dictation and notes for Mac
 
+## Install with Homebrew
+
+> The first release and tap are being set up (see issue #62); this command will work once the `v0.1.0` GitHub Release and the `facekunal/homebrew-sunbaba` tap are published. Until then, build from source below.
+
+Requires macOS 14 (Sonoma) or later.
+
+```sh
+brew install --cask facekunal/sunbaba/sunbaba
+```
+
+Sunbaba is currently unsigned (ad-hoc signed only) because there is no Apple Developer account yet, so it is not notarized. The Homebrew cask clears the quarantine flag on the installed app, so Gatekeeper does not block it.
+
+If you download the release zip directly instead, macOS will block the unsigned app on first launch. Either right-click `Sunbaba.app` and choose **Open**, or clear quarantine yourself:
+
+```sh
+xattr -cr Sunbaba.app
+```
+
+Known limitation: because the ad-hoc signature changes with every build, macOS may reset the Microphone and Accessibility permission grants after an upgrade (`brew upgrade`), so you may need to allow them again. A Developer ID signature would fix this.
+
 ## Build and run
 
 Requirements: macOS 14 (Sonoma) or later and Xcode 15.3 or later (or the matching Swift 5.10+ command line tools). Apple Silicon is recommended, since on-device transcription is much faster there; Intel Macs build and run but transcribe more slowly.
@@ -33,7 +53,7 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
 - **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
-- **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), and the shortcut that saves the last dictation as a note (⌃⌥S). See [Notes and History](#notes-and-history).
+- **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), the shortcut that saves the last dictation as a note (⌃⌥S) and the one that pastes it again (⌃⌥V). See [Notes and History](#notes-and-history).
 - **Usage:** words, time and dictations for today, the last 7 days and all time, with **Reset Statistics…**. See [Usage statistics](#usage-statistics).
 - **Open at login.**
 - **Permissions:** Microphone and Accessibility, with an **Allow…** button for whichever is missing. They update when you come back from System Settings.
@@ -41,6 +61,12 @@ A small myna icon (a bird with voice bars at its beak) appears in the menu bar. 
 A small red dot on the menu bar icon means a model is downloading or something needs attention (a missing permission, a failed download, or a shortcut that couldn't be set up). "Open Sunbaba…" then shows a warning or a download arrow.
 
 Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, hold **Control-Option-Space** (⌃⌥Space) instead. While it's held, Sunbaba records from the microphone into memory only (nothing is written to disk) and releases the microphone when you let go. The first time, macOS asks for microphone access. When you let go, the speech is transcribed on this Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) and pasted at the cursor in the active app. Whatever was on your clipboard is put back afterwards, unless you copied something else in the meantime. Logs record lengths and timings only, never the text.
+
+### If the text couldn't be pasted
+
+A small popup above the bottom of the screen shows the text with a **Copy** button when the app in front changed after you let go (or stopped hands-free), or when there is clearly no text field: the desktop or a Finder window, or a focused button or similar control. It closes after 10 seconds, waits while the pointer is over it, and never takes keyboard focus. The clipboard is left alone until you click Copy.
+
+Many apps (VS Code and Telegram among them) don't tell macOS whether a text field is focused, so Sunbaba pastes there as usual. **⌃⌥V** pastes your last dictation again, wherever the cursor is now, even with History off (change it under **Notes** in the window). Until you quit, the last one is kept in memory.
 
 ### Notes and History
 
@@ -123,7 +149,7 @@ The list is kept in `~/Library/Application Support/Sunbaba/Dictionary.json` on t
 
 Under **Usage** in the window, Sunbaba shows how many words you've dictated, for how long and in how many dictations, for today, the last 7 days (today and the six days before it) and all time. A new day starts at local midnight.
 
-A dictation counts once its text is pasted, or copied when Accessibility isn't allowed, whether you held the shortcut or used hands-free. One thrown away (Esc, another key, or "discard that"), one with nothing to paste, one that failed, and one saved as a note by voice don't count. Words are counted in the final text, after cleanup and the dictionary, so "don't" and "e-mail" are one word each and punctuation, including the Hindi danda (।), isn't a word. This works the same for English, Hindi in Devanagari and the two mixed. The time is how long each recording was.
+A dictation counts once its text is pasted, or copied when Accessibility isn't allowed, whether you held the shortcut or used hands-free. One thrown away (Esc, another key, or "discard that"), one with nothing to paste, one that failed, and one saved as a note by voice don't count. Words are counted in the final text, after cleanup and the dictionary, so "don't" and "e-mail" are one word each and punctuation, including the Hindi danda (।), isn't a word. This works the same for English, Hindi in Devanagari and the two mixed. The time is how long each recording was. A dictation held back in the recovery popup counts once, when you copy it there or paste it with ⌃⌥V.
 
 Only the date and three numbers for each day are kept, in `~/Library/Application Support/Sunbaba/Usage.json` on this Mac: no text, audio or app names, and nothing is sent anywhere. **Reset Statistics…** asks first, then deletes that file so every count is zero. If the file can't be read, nothing is counted or written over it until you reset.
 

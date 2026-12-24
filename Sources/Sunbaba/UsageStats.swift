@@ -70,6 +70,35 @@ struct DayUsage: Codable, Equatable {
     }
 }
 
+/// A dictation waiting to be counted: its final text and the length of its
+/// recording. Kept in memory only.
+struct HeldDictation: Equatable {
+    let id: UUID
+    let text: String
+    let seconds: Double
+}
+
+/// The dictation that couldn't be pasted and is waiting in the recovery
+/// popup. It counts once it's pasted or copied. Only the newest is kept,
+/// because a newer one replaces it in the popup.
+struct UncountedDictation {
+    private var held: HeldDictation?
+
+    mutating func hold(_ dictation: HeldDictation) {
+        held = dictation
+    }
+
+    /// The dictation with this id, if it's still waiting to be counted.
+    func waiting(_ id: UUID) -> HeldDictation? {
+        held?.id == id ? held : nil
+    }
+
+    /// Forgets it, so it can't be counted again.
+    mutating func delivered(_ id: UUID) {
+        if held?.id == id { held = nil }
+    }
+}
+
 /// Totals for today, the last 7 days (today and the 6 before it) and all
 /// time, as the window shows them.
 struct UsageSummary: Equatable {

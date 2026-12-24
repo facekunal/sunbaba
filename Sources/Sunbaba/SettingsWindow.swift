@@ -25,6 +25,8 @@ final class SettingsModel: ObservableObject {
         case dictation
         /// Saves the last dictation as a note.
         case note
+        /// Pastes the last dictation.
+        case paste
     }
 
     enum ModelStatus: Equatable {
@@ -85,6 +87,10 @@ final class SettingsModel: ObservableObject {
     @Published var isDefaultNoteShortcut = true
     /// Why the save-as-note shortcut doesn't work, or nil.
     @Published var noteShortcutNote: String?
+    @Published var pasteShortcut = Shortcut.controlOptionV.displayName
+    @Published var isDefaultPasteShortcut = true
+    /// Why the paste-last shortcut doesn't work, or nil.
+    @Published var pasteShortcutNote: String?
     @Published var isHistoryEnabled = true
     @Published var savesEveryDictationAsNote = false
     /// Dictations, words and time for today, the last 7 days and all time.
@@ -133,6 +139,7 @@ final class SettingsModel: ObservableObject {
 
     var onRecordShortcut: ((ShortcutTarget) -> Void)?
     var onResetNoteShortcut: (() -> Void)?
+    var onResetPasteShortcut: (() -> Void)?
     var onSetHistoryEnabled: ((Bool) -> Void)?
     var onSetSavesEveryDictationAsNote: ((Bool) -> Void)?
     var onResetUsage: (() -> Void)?
@@ -466,12 +473,90 @@ private struct ShortcutRow: View {
         case .rejected:
             return "Use fn, a right-hand modifier, or a key with ⌘ or ⌃, so it doesn't get in the way of typing."
         case .clash(let name):
-            return "\(name) saves notes. Still using \(model.shortcut)."
+            let use = name == model.pasteShortcut ? "pastes the last dictation" : "saves notes"
+            return "\(name) \(use). Still using \(model.shortcut)."
         case .taken(let name):
             return "\(name) is used by another app. Still using \(model.shortcut)."
         case .failed(let name):
             return "Couldn't set up \(name). Still using \(model.shortcut)."
         }
+    }
+}
+
+/// A shortcut that does something with the last dictation.
+private struct ActionShortcutRow: View {
+    @ObservedObject var model: SettingsModel
+    let target: SettingsModel.ShortcutTarget
+    let title: String
+    let shortcut: String
+    let isDefault: Bool
+    /// Why the shortcut doesn't work, or nil.
+    let note: String?
+    let onReset: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(title) {
+                HStack {
+                    if isRecording {
+                        Text("Press keys…")
+                            .foregroundStyle(.secondary)
+                        Button("Cancel") { model.onCancelRecording?() }
+                    } else {
+                        Button {
+                            model.onRecordShortcut?(target)
+                        } label: {
+                            Label(shortcut, systemImage: "pencil")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .disabled(model.recorder == .recording)
+                        if !isDefault {
+                            Button("Reset", action: onReset)
+                                .disabled(model.recorder == .recording)
+                        }
+                    }
+                }
+            }
+            if let message = recorderMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if let note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var isRecording: Bool {
+        model.recorder == .recording && model.recordingTarget == target
+    }
+
+    private var recorderMessage: String? {
+        guard model.recordingTarget == target else { return nil }
+        switch model.recorder {
+        case .idle:
+            return nil
+        case .recording:
+            return "Press a key with ⌘ or ⌃. Esc cancels."
+        case .rejected:
+            return "Use a key with ⌘ or ⌃."
+        case .clash(let name):
+            return "\(name) is used for \(use(of: name)). Still using \(shortcut)."
+        case .taken(let name):
+            return "\(name) is used by another app. Still using \(shortcut)."
+        case .failed(let name):
+            return "Couldn't set up \(name). Still using \(shortcut)."
+        }
+    }
+
+    private func use(of name: String) -> String {
+        if target != .note, name == model.noteShortcut { return "saving notes" }
+        if target != .paste, name == model.pasteShortcut { return "pasting the last dictation" }
+        return "dictation"
     }
 }
 
@@ -494,59 +579,27 @@ private struct NotesSection: View {
                 ))
                 caption("Off, a dictation becomes a note only when you ask.")
             }
+            ActionShortcutRow(
+                model: model,
+                target: .note,
+                title: "Save last dictation as note",
+                shortcut: model.noteShortcut,
+                isDefault: model.isDefaultNoteShortcut,
+                note: model.noteShortcutNote,
+                onReset: { model.onResetNoteShortcut?() }
+            )
             VStack(alignment: .leading, spacing: 4) {
-                LabeledContent("Save last dictation as note") {
-                    HStack {
-                        if isRecording {
-                            Text("Press keys…")
-                                .foregroundStyle(.secondary)
-                            Button("Cancel") { model.onCancelRecording?() }
-                        } else {
-                            Button {
-                                model.onRecordShortcut?(.note)
-                            } label: {
-                                Label(model.noteShortcut, systemImage: "pencil")
-                                    .labelStyle(.titleAndIcon)
-                            }
-                            .disabled(model.recorder == .recording)
-                            if !model.isDefaultNoteShortcut {
-                                Button("Reset") { model.onResetNoteShortcut?() }
-                                    .disabled(model.recorder == .recording)
-                            }
-                        }
-                    }
-                }
-                if let message = recorderMessage {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-                if let note = model.noteShortcutNote {
-                    caption(note)
-                }
+                ActionShortcutRow(
+                    model: model,
+                    target: .paste,
+                    title: "Paste last dictation",
+                    shortcut: model.pasteShortcut,
+                    isDefault: model.isDefaultPasteShortcut,
+                    note: model.pasteShortcutNote,
+                    onReset: { model.onResetPasteShortcut?() }
+                )
+                caption("Pastes your latest dictation at the cursor, even with History off.")
             }
-        }
-    }
-
-    private var isRecording: Bool {
-        model.recorder == .recording && model.recordingTarget == .note
-    }
-
-    private var recorderMessage: String? {
-        guard model.recordingTarget == .note else { return nil }
-        switch model.recorder {
-        case .idle:
-            return nil
-        case .recording:
-            return "Press a key with ⌘ or ⌃. Esc cancels."
-        case .rejected:
-            return "Use a key with ⌘ or ⌃."
-        case .clash(let name):
-            return "\(name) is used for dictation. Still using \(model.noteShortcut)."
-        case .taken(let name):
-            return "\(name) is used by another app. Still using \(model.noteShortcut)."
-        case .failed(let name):
-            return "Couldn't set up \(name). Still using \(model.noteShortcut)."
         }
     }
 

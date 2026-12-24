@@ -130,6 +130,8 @@ enum PillProblem: Equatable {
     case modelNotReady
     /// Transcription itself failed.
     case transcriptionFailed
+    /// Held back, with no words to show in the popup.
+    case notPasted
     case productivityFailed(String)
 
     var text: String {
@@ -140,6 +142,7 @@ enum PillProblem: Equatable {
         case .modelDownloading: return "Speech model is downloading"
         case .modelNotReady: return "Speech model isn't ready"
         case .transcriptionFailed: return "Couldn't transcribe"
+        case .notPasted: return "Not pasted"
         case .productivityFailed(let message): return message
         }
     }
