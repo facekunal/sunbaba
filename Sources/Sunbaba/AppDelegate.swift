@@ -39,6 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The dictionary file is there but couldn't be read, so it's neither
     /// used nor saved over.
     private var isDictionaryLocked = false
+    private let usageStore = UsageStore()
+    /// Dictations, words and seconds of speech for each day. Only dates and
+    /// numbers, never what was said.
+    private var usage = UsageStats()
+    /// The dictation held back in the recovery popup, not counted yet.
+    private var uncounted = UncountedDictation()
+    /// The usage file is there but couldn't be read, so nothing is counted
+    /// or saved over it until the statistics are reset.
+    private var isUsageLocked = false
 
     /// Numbers of the dictations recorded but not yet pasted. More than one
     /// can be in flight if the key is pressed again while the last is
@@ -80,7 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.onSaveNote = { [weak self] in self?.saveLastDictation() }
         shortcuts.onPasteLast = { [weak self] in self?.pasteLastDictation() }
         recovery.isPaused = { [weak self] in self?.audioCapture.isCapturing ?? false }
-        notes.onClearHistory = { [weak self] in self?.keeper.forget() }
+        notes.onClearHistory = { [weak self] in
+            self?.keeper.forget()
+            self?.uncounted = UncountedDictation()
+        }
         shortcuts.onStart = { [weak self] in self?.startDictation() }
         shortcuts.onStop = { [weak self] in self?.stopDictation() }
         shortcuts.onDiscard = { [weak self] in self?.discardDictation() }
@@ -91,7 +103,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pill.isEnabled = preferences.isPillEnabled
 
         loadDictionary()
+        loadUsage()
         connectSettings()
+
+        // "Today" moves on at local midnight, even with the window open.
+        _ = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshUsage() }
+        }
 
         // Accessibility sends no change notification, so check again
         // whenever Sunbaba comes forward.
@@ -263,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Log.transcription.info("Transcribed \(audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio into \(transcript.text.count, privacy: .public) characters")
                 if effective.areProductivityCommandsEnabled,
                    let command = ProductivityCommand.parse(transcript.text) {
-                    if let placed = await self.handle(command, language: transcript.language, dictation: number, effective: effective, target: target, handsFreeStartApp: handsFreeStartApp) {
+                    if let placed = await self.handle(command, language: transcript.language, dictation: number, audioSeconds: audio.duration, effective: effective, target: target, handsFreeStartApp: handsFreeStartApp) {
                         timings.placed = placed
                     }
                     return
@@ -271,8 +293,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let (text, _) = await self.textPipeline.run(transcript, settings: self.pipelineSettings(effective))
                 timings.cleaned = .now
                 if !text.isEmpty {
-                    self.recordDictation(rawTranscript: transcript.text, cleanedText: text, target: target)
-                    timings.placed = await self.insert(text, into: target, dictation: number, handsFreeStartApp: handsFreeStartApp)
+                    let id = self.recordDictation(rawTranscript: transcript.text, cleanedText: text, target: target)
+                    let dictation = HeldDictation(id: id, text: text, seconds: audio.duration)
+                    timings.placed = await self.insert(text, into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: dictation)
                 }
             } catch Transcriber.TranscriberError.notReady {
                 Log.transcription.error("Dictation dropped: the speech model isn't ready")
@@ -289,6 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ command: ProductivityCommand,
         language: String?,
         dictation number: Int,
+        audioSeconds: Double,
         effective: DictationSettings,
         target: PasteTarget?,
         handsFreeStartApp: pid_t?
@@ -302,8 +326,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let (text, _) = await textPipeline.run(transcript, settings: pipelineSettings(effective))
             // Said on its own, it's just the line break, which isn't worth
             // keeping in History.
-            if !text.isEmpty { recordDictation(rawTranscript: prefix, cleanedText: text + "\n", target: target) }
-            return await insert(text + "\n", into: target, dictation: number, handsFreeStartApp: handsFreeStartApp)
+            var held: HeldDictation?
+            if !text.isEmpty {
+                let id = recordDictation(rawTranscript: prefix, cleanedText: text + "\n", target: target)
+                // A line break on its own is an empty dictation and isn't counted.
+                held = HeldDictation(id: id, text: text, seconds: audioSeconds)
+            }
+            return await insert(text + "\n", into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: held)
         case .saveAsNote(let content):
             guard !content.isEmpty else { pill.show(.productivity("Nothing to save")); return nil }
             let transcript = Transcriber.Transcript(text: content, language: language)
@@ -497,8 +526,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Pastes or copies the text, and returns when it reached the cursor
     /// or the clipboard, for the latency log. Nil if it was held back and
     /// shown in the recovery popup instead.
+    ///
+    /// `counting` is what to add to the usage statistics once the text is
+    /// pasted or copied, now or later from the popup or the paste-last
+    /// shortcut. Nil for text that is already counted or never is.
     @discardableResult
-    private func insert(_ text: String, into target: PasteTarget?, dictation number: Int?, handsFreeStartApp: pid_t?) async -> ContinuousClock.Instant? {
+    private func insert(_ text: String, into target: PasteTarget?, dictation number: Int?, handsFreeStartApp: pid_t?, counting: HeldDictation?) async -> ContinuousClock.Instant? {
         let outcome = await textInserter.insert(text, into: target) { [weak self] in
             // Command-V just went out: say so now, not after the clipboard
             // restore wait. After hands-free, also say if the text went
@@ -514,12 +547,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch outcome {
         case .pasted(let sentAt):
             Log.transcription.info("Pasted \(text.count, privacy: .public) characters at the cursor")
+            if let counting { countDelivered(counting) }
             return sentAt
         case .copiedOnly:
             let copiedAt = ContinuousClock.now
             Log.transcription.error("Accessibility isn't allowed; copied the text instead of pasting")
             pill.show(.problem(.copiedOnly))
             refreshPermissions()
+            if let counting { countDelivered(counting) }
             return copiedAt
         case .held(let reason):
             // Neither the text nor the app names are logged.
@@ -529,7 +564,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pill.show(.problem(.notPasted))
             } else {
                 let shortcut = shortcuts.pasteFailure == nil ? shortcuts.pasteShortcut.displayName : nil
-                recovery.show(text, reason: reason, pasteShortcut: shortcut)
+                if let counting { uncounted.hold(counting) }
+                recovery.show(text, reason: reason, pasteShortcut: shortcut) { [weak self] in
+                    // Nil if the paste-last shortcut got there first.
+                    guard let self, let counting, let waiting = self.uncounted.waiting(counting.id) else { return }
+                    self.countDelivered(waiting)
+                }
             }
             return nil
         }
@@ -565,7 +605,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .milliseconds(30))
             }
             self.recovery.close()
-            await self.insert(dictation.cleanedText, into: nil, dictation: nil, handsFreeStartApp: nil)
+            // Counted here only if it was held back and hasn't been since.
+            await self.insert(dictation.cleanedText, into: nil, dictation: nil, handsFreeStartApp: nil, counting: self.uncounted.waiting(dictation.id))
         }
     }
 
@@ -581,11 +622,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Keeps a dictation in History, and in Notes too if every one is
     /// saved. Only text is stored, never audio. A failure here is logged and
-    /// never gets in the way of the dictation.
-    private func recordDictation(rawTranscript: String, cleanedText: String, target: PasteTarget?) {
+    /// never gets in the way of the dictation. Returns the dictation's id.
+    private func recordDictation(rawTranscript: String, cleanedText: String, target: PasteTarget?) -> UUID {
         let dictation = dictation(rawTranscript: rawTranscript, cleanedText: cleanedText, target: target)
         keeper.remember(dictation)
-        guard let notesStore = notesStore else { return }
+        guard let notesStore = notesStore else { return dictation.id }
         do {
             try keeper.record(
                 dictation,
@@ -597,6 +638,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             Log.notes.error("Couldn't keep a dictation: \(String(describing: error), privacy: .public)")
         }
+        return dictation.id
     }
 
     /// Saves a dictation as a note because the user said to.
@@ -641,6 +683,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Log.notes.error("Couldn't save a note: \(String(describing: error), privacy: .public)")
             pill.show(.problem(.productivityFailed("Couldn't save the note")))
         }
+    }
+
+    // MARK: - Usage statistics
+
+    private func loadUsage() {
+        do {
+            usage = try usageStore.load()
+            isUsageLocked = false
+            settings.usageError = nil
+        } catch {
+            Log.usage.error("Couldn't read the usage statistics: \(String(describing: error), privacy: .public)")
+            usage = UsageStats()
+            isUsageLocked = true
+            settings.usageError = "Couldn’t read your usage file, so dictations aren’t counted. It’s left as it was, in ~/Library/Application Support/Sunbaba/Usage.json. Reset Statistics starts over."
+        }
+        refreshUsage()
+    }
+
+    /// Counts a dictation that was just pasted or copied, and only once.
+    private func countDelivered(_ dictation: HeldDictation) {
+        uncounted.delivered(dictation.id)
+        countDictation(dictation.text, seconds: dictation.seconds)
+    }
+
+    /// Counts a dictation whose text was just pasted or copied. Only the
+    /// numbers are kept, and a failure never gets in the way of dictating.
+    private func countDictation(_ text: String, seconds: Double) {
+        guard !isUsageLocked else { return }
+        var counted = usage
+        guard counted.record(text: text, seconds: seconds) else { return }
+        usage = counted
+        do {
+            try usageStore.save(counted)
+        } catch {
+            Log.usage.error("Couldn't save the usage statistics: \(String(describing: error), privacy: .public)")
+        }
+        refreshUsage()
+    }
+
+    private func resetUsage() {
+        do {
+            try usageStore.reset()
+            usage = UsageStats()
+            isUsageLocked = false
+            settings.usageError = nil
+            Log.usage.info("Usage statistics reset")
+        } catch {
+            Log.usage.error("Couldn't reset the usage statistics: \(String(describing: error), privacy: .public)")
+            settings.usageError = "Couldn’t reset your statistics: \(error.localizedDescription)"
+        }
+        refreshUsage()
+    }
+
+    private func refreshUsage() {
+        settings.usage = usage.summary()
+        settings.hasUsage = !usage.isEmpty
     }
 
     // MARK: - Speech model and speed
@@ -862,7 +960,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onBecomeKey = { [weak self] in
             self?.refreshPermissions()
             self?.settings.correctionsNote = SelfCorrector.unavailableReason
+            self?.refreshUsage()
         }
+        settings.onResetUsage = { [weak self] in self?.resetUsage() }
         settingsWindow.onClose = { [weak self] in self?.cancelRecordingShortcut() }
         recorder.onFinish = { [weak self] outcome in self?.finishRecordingShortcut(outcome) }
 

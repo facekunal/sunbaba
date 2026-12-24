@@ -12,4 +12,5 @@ enum Log {
     static let permissions = Logger(subsystem: subsystem, category: "permissions")
     static let latency = Logger(subsystem: subsystem, category: "latency")
     static let notes = Logger(subsystem: subsystem, category: "notes")
+    static let usage = Logger(subsystem: subsystem, category: "usage")
 }

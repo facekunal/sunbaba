@@ -46,6 +46,7 @@ final class RecoveryPanelController {
     private var panel: RecoveryPanel?
     private var timer: Timer?
     private var text = ""
+    private var onCopied: () -> Void = {}
     private var countdown = RecoveryCountdown()
 
     private static let width: CGFloat = 420
@@ -53,9 +54,11 @@ final class RecoveryPanelController {
     private static let bottomMargin: CGFloat = 78
     private static let tick: TimeInterval = 0.1
 
-    /// Shows `text`, replacing whatever the popup already held.
-    func show(_ text: String, reason: PasteHold, pasteShortcut: String?) {
+    /// Shows `text`, replacing whatever the popup already held. `onCopy` is
+    /// called when its Copy button is used.
+    func show(_ text: String, reason: PasteHold, pasteShortcut: String?, onCopy: @escaping () -> Void) {
         self.text = text
+        onCopied = onCopy
         countdown = RecoveryCountdown()
         model.title = reason.title
         model.text = text
@@ -87,6 +90,7 @@ final class RecoveryPanelController {
         // The text isn't kept any longer than it's shown.
         text = ""
         model.text = ""
+        onCopied = {}
     }
 
     private func copy() {
@@ -95,6 +99,7 @@ final class RecoveryPanelController {
         pasteboard.setString(text, forType: .string)
         countdown.copied()
         model.isCopied = true
+        onCopied()
     }
 
     private func startTimer() {

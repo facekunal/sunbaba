@@ -93,6 +93,12 @@ final class SettingsModel: ObservableObject {
     @Published var pasteShortcutNote: String?
     @Published var isHistoryEnabled = true
     @Published var savesEveryDictationAsNote = false
+    /// Dictations, words and time for today, the last 7 days and all time.
+    @Published var usage = UsageSummary()
+    /// Something has been counted, so there's something to reset.
+    @Published var hasUsage = false
+    /// Why the statistics can't be read or reset, or nil.
+    @Published var usageError: String?
 
     @Published var speed: Speed = .auto
     @Published var speedChoices: [SpeedChoice] = []
@@ -136,6 +142,7 @@ final class SettingsModel: ObservableObject {
     var onResetPasteShortcut: (() -> Void)?
     var onSetHistoryEnabled: ((Bool) -> Void)?
     var onSetSavesEveryDictationAsNote: ((Bool) -> Void)?
+    var onResetUsage: (() -> Void)?
     var onCancelRecording: (() -> Void)?
     var onResetShortcut: (() -> Void)?
     var onChooseSpeed: ((Speed) -> Void)?
@@ -343,6 +350,7 @@ struct SettingsView: View {
             }
             DictationSection(model: model)
             NotesSection(model: model)
+            UsageSection(model: model)
             DictionarySection(model: model)
             ApplicationsSection(model: model)
             GeneralSection(model: model)
@@ -600,6 +608,73 @@ private struct NotesSection: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct UsageSection: View {
+    @ObservedObject var model: SettingsModel
+    @State private var isConfirmingReset = false
+
+    var body: some View {
+        Section("Usage") {
+            Grid(alignment: .trailing, horizontalSpacing: 16, verticalSpacing: 6) {
+                GridRow {
+                    Text("")
+                    header("Today")
+                    header("Last 7 days")
+                    header("All time")
+                }
+                row("Words", \.words) { $0.formatted() }
+                row("Time", \.seconds) { UsageFormat.duration($0) }
+                row("Dictations", \.dictations) { $0.formatted() }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Counts are kept on this Mac as dates and numbers only, never what you said.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Reset Statistics…") { isConfirmingReset = true }
+                        .disabled(!model.hasUsage && model.usageError == nil)
+                }
+                if let error = model.usageError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .alert("Reset usage statistics?", isPresented: $isConfirmingReset) {
+                Button("Reset", role: .destructive) { model.onResetUsage?() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every count goes back to zero. This can’t be undone.")
+            }
+        }
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    private func row<Value>(
+        _ title: String,
+        _ value: KeyPath<DayUsage, Value>,
+        format: @escaping (Value) -> String
+    ) -> some View {
+        GridRow {
+            Text(title)
+                .gridColumnAlignment(.leading)
+            Text(format(model.usage.today[keyPath: value]))
+                .monospacedDigit()
+            Text(format(model.usage.lastSevenDays[keyPath: value]))
+                .monospacedDigit()
+            Text(format(model.usage.allTime[keyPath: value]))
+                .monospacedDigit()
+        }
     }
 }
 

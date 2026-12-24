@@ -127,6 +127,20 @@ Add `Kubernetes` and `Sunbaba` to the list. The three switches under it start of
 - [ ] A normal paste shows no popup, including into VS Code, a browser and a chat app.
 - [ ] With the Sunbaba note editor in front, dictation pastes into it.
 
+## 4e. Usage statistics
+
+Open the window and find **Usage**. On a first run every count is 0 and **Reset Statistics…** is greyed out.
+
+- [ ] Hold the shortcut and say "Send the report by Friday". Today's Words goes up by 5, Dictations by 1, and Time by about how long you spoke. Last 7 days and All time go up by the same.
+- [ ] Double-tap for hands-free, say a sentence and tap to stop: it's counted too.
+- [ ] Dictate something and press Esc (or another key) before letting go, tap the shortcut without speaking, and say "discard that": none of them change the counts.
+- [ ] With Hindi among your languages, dictate "मैं कल दफ़्तर जाऊँगा": 4 words. A mixed sentence such as "मुझे meeting के लिए report चाहिए" is 6.
+- [ ] Quit and reopen Sunbaba: the counts are the same.
+- [ ] Open `~/Library/Application Support/Sunbaba/Usage.json`: it holds only dates and numbers, none of the words you said.
+- [ ] Click **Reset Statistics…** and Cancel: nothing changes. Click it again and Reset: every count is 0 and the file is gone.
+- [ ] Leave the window open past midnight, or set the Mac's clock forward a day: Today goes back to 0 and Last 7 days keeps yesterday.
+- [ ] Click the empty desktop and dictate, so the popup shows: the counts don't change until you click **Copy** or paste it with ⌃⌥V, then go up once. Doing both, or pasting again, adds nothing more.
+
 ## 5. Latency on a 10-second clip
 
 1. In Terminal, show only timings: `log stream --predicate 'subsystem == "com.facekunal.sunbaba" && category == "latency"'`.
