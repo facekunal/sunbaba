@@ -276,8 +276,11 @@ private struct TryItStep: View {
                 .fixedSize(horizontal: false, vertical: true)
         case nil:
             // Such as a missing permission or a taken shortcut.
-            if model.health.microphoneMissing || model.health.shortcutFailed {
-                Text(model.health.headline.text)
+            if model.health.microphoneMissing {
+                Text("Microphone access is off")
+                    .foregroundStyle(.red)
+            } else if model.health.shortcutFailed, let note = model.shortcutNote {
+                Text(note)
                     .foregroundStyle(.red)
             }
         }
