@@ -39,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastAudio = LastAudio()
     /// The redo being run.
     private var redoTask: Task<Void, Never>?
+    /// Its transcription step, the only one that's safe to cancel.
+    private var redoTranscription: Task<Transcriber.Transcript, Error>?
     /// The More accurate model being downloaded for a redo.
     private var redoDownload: String?
     /// Stands for the redo among the dictations in flight.
@@ -356,7 +358,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.pill.show(.problem(.transcriptionFailed))
                 self.setupGuide.report(.problem("Couldn't transcribe that. Try again."))
             }
-            // `audio` goes out of scope here; it was never written to disk.
+            // `audio` was never written to disk. `lastAudio` may still hold it
+            // in memory for a redo.
         }
     }
 
@@ -698,14 +701,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func keepLastAudio(_ audio: CapturedAudio, number: Int, effective: DictationSettings, target: PasteTarget?) {
         lastAudio.keep(audio, number: number, settings: effective, target: target)
         // A newer dictation supersedes a redo still running.
-        if lastAudio.holds(number) { finishDictation(Self.redoNumber) }
+        if lastAudio.holds(number) { stopRedo() }
         refreshRedoButton()
     }
 
     private func dropLastAudio() {
         lastAudio.drop()
-        finishDictation(Self.redoNumber)
+        stopRedo()
         refreshRedoButton()
+    }
+
+    /// A redo of audio that's gone or superseded: its result is thrown away.
+    /// `redoTask` stays until it has unwound and let go of its model.
+    private func stopRedo() {
+        redoTranscription?.cancel()
+        finishDictation(Self.redoNumber)
     }
 
     private func lastDictationProduced(_ text: String, id: UUID, number: Int) {
@@ -766,12 +776,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         redoTask = Task { @MainActor in
             defer {
                 self.redoTask = nil
+                self.redoTranscription = nil
                 self.finishDictation(Self.redoNumber)
             }
             let started = ContinuousClock.now
             do {
                 let effective = kept.settings
-                let transcript = try await self.redoTranscript(of: kept, variant: variant)
+                let transcription = Task { try await self.redoTranscript(of: kept, variant: variant) }
+                self.redoTranscription = transcription
+                let transcript = try await transcription.value
                 // Only the time is logged, never the audio or the text.
                 let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
                 Log.latency.info("Redo of dictation \(kept.number, privacy: .public) (\(kept.audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio): model and transcription \(elapsed, privacy: .public) ms")
@@ -793,12 +806,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
                 self.finishDictation(Self.redoNumber)
-                await self.deliverRedo(cleaned + suffix, rawTranscript: transcript.text, number: kept.number)
+                await self.deliverRedo(cleaned + suffix, rawTranscript: spoken.text, number: kept.number)
             } catch {
+                // Stopped on purpose, so not a failure.
+                guard self.lastAudio.holds(kept.number) else { return }
                 Log.transcription.error("Redo failed: \(String(describing: error), privacy: .public)")
-                if self.lastAudio.holds(kept.number) {
-                    self.pill.show(.problem(.transcriptionFailed))
-                }
+                self.pill.show(.problem(.transcriptionFailed))
             }
         }
     }
@@ -814,6 +827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let accurate = Transcriber()
         try await accurate.prepare(variant: variant)
+        try Task.checkCancellation()
         await accurate.setPromptWords(words)
         return try await accurate.transcribe(kept.audio, languages: effective.languages)
     }
@@ -857,7 +871,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         switch outcome {
         case .pasted:
-            Log.transcription.info("Replaced the dictation with \(text.count, privacy: .public) characters")
+            Log.transcription.info("Replaced the dictation with its redo")
             lastAudio.anchored(number: number, at: anchor.replaced(with: text))
             if let counting { countDelivered(counting) }
         case .copiedOnly:
@@ -871,7 +885,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showRedone(_ text: String, counting: HeldDictation?) {
-        Log.transcription.info("Showing \(text.count, privacy: .public) redone characters to copy")
+        Log.transcription.info("Showing the redone text to copy")
         let shortcut = shortcuts.pasteFailure == nil ? shortcuts.pasteShortcut.displayName : nil
         if let counting { uncounted.hold(counting) }
         recovery.show(text, reason: .redone, pasteShortcut: shortcut) { [weak self] in
@@ -884,7 +898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the model in use stay as they are.
     private func offerRedoDownload(of variant: String) {
         guard redoDownload == nil else {
-            pill.show(.problem(.productivityFailed("Still downloading the More accurate model")))
+            pill.show(.problem(.productivityFailed("Still downloading that model")))
             return
         }
         let size = ModelCatalog.downloadSizeText(of: variant).map { " (\($0))" } ?? ""

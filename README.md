@@ -60,6 +60,7 @@ The try-it box works before Accessibility is allowed; pasting into other apps ne
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
 - **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
+- **Redo with More accurate:** its shortcut (⌃⌥R), and **Keep the last dictation's audio for a redo** (on by default). See [Redo with the More accurate model](#redo-with-the-more-accurate-model).
 - **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), the shortcut that saves the last dictation as a note (⌃⌥S) and the one that pastes it again (⌃⌥V). See [Notes and History](#notes-and-history).
 - **Usage:** words, time and dictations for today, the last 7 days and all time, with **Reset Statistics…**. See [Usage statistics](#usage-statistics).
 - **Open at login.**
