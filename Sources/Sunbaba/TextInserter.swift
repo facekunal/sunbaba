@@ -37,6 +37,10 @@ final class TextInserter {
         var isTrusted: () -> Bool = { AXIsProcessTrusted() }
         var front: () -> PasteTarget? = { PasteTarget(NSWorkspace.shared.frontmostApplication) }
         var field: () -> FocusedField = { FocusedFieldReader.read(of: NSWorkspace.shared.frontmostApplication) }
+        /// What the focused element is, given the text to be replaced.
+        var targetKind: (String) -> AccessibilitySelection.Target = {
+            AccessibilitySelection.target(of: NSWorkspace.shared.frontmostApplication, expected: $0)
+        }
         var areModifiersDown: () -> Bool = {
             !NSEvent.modifierFlags.isDisjoint(with: [.control, .option, .shift, .command, .function])
         }
@@ -135,7 +139,11 @@ final class TextInserter {
     /// Pastes `text` over the selection, if `target` is still in front and
     /// `isStillSelected` agrees. It is asked within this method's turn,
     /// right before the clipboard is written, with a way to copy again.
+    ///
+    /// Terminals get nothing, and line breaks or other control characters
+    /// are pasted only into a field confirmed to hold `original`.
     func replaceSelection(
+        of original: String,
         with text: String,
         into target: PasteTarget?,
         isStillSelected: (_ copy: () async -> CopyResult) async -> Bool
@@ -152,6 +160,12 @@ final class TextInserter {
         guard await isStillSelected({ await self.copyInTurn() }) else { return .held(.selectionChanged) }
         // Both can have changed while the selection was checked.
         if let reason = holdReason() { return .held(reason) }
+        switch environment.targetKind(original) {
+        case .editable: break
+        case .terminal: return .held(.terminal)
+        case .unconfirmed:
+            if AccessibilitySelection.hasControlCharacters(text) { return .held(.unconfirmedField) }
+        }
         guard !environment.areModifiersDown() else { return .held(.keysHeld) }
 
         let pasteboard = environment.pasteboard

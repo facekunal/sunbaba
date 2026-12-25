@@ -108,7 +108,8 @@ Turn **Edit selected text by voice** on in the window. Then select some text in 
 
 - It uses Apple's on-device model, so it needs macOS 26 or later with Apple Intelligence on and a build made with Xcode 26 or its command line tools. Otherwise the window says why.
 - The selection is read through Accessibility. Where an app doesn't offer that, Sunbaba copies it with ⌘C and puts your clipboard back. A clipboard manager may record that copy.
-- With nothing selected, nothing is changed. Password fields and terminals are left alone, and so is a selection over 4,000 characters. The model gets 15 seconds.
+- With nothing selected, nothing is changed. Password fields are left alone, and so is a selection over 4,000 characters. The model gets 15 seconds.
+- Nothing is pasted into a terminal, including the terminal panel of editors that say what it is. A rewrite with line breaks or tabs is pasted only into a field that Accessibility confirms is editable and holds your selection; otherwise it is shown in the popup with **Copy**. A one-line rewrite is pasted either way, so an unrecognised terminal could receive it at the prompt, though without the line break that would run it.
 - If you switch apps or change the selection while it works, nothing is pasted; the rewrite is shown in a popup with **Copy**.
 - The rewrite is pasted as plain text, so formatting in the selection is lost.
 - **Copy Text Before Last Edit** in the menu brings back what the last edit replaced. It is kept in memory only, until the next edit or quitting. Edits don't go into History or the usage statistics.

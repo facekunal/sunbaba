@@ -47,6 +47,10 @@ enum PasteHold: Equatable {
     case selectionChanged
     /// Keys stayed down, so ⌘V would have been another shortcut.
     case keysHeld
+    /// An edit is never pasted into a terminal.
+    case terminal
+    /// The rewrite has line breaks, and the field may not be a text field.
+    case unconfirmedField
 
     /// Nil pastes. A missing target or front app pastes too.
     static func reason(target: PasteTarget?, front: PasteTarget?, field: () -> FocusedField) -> PasteHold? {
@@ -61,6 +65,8 @@ enum PasteHold: Equatable {
         case .noTextField: return "No text field to paste into"
         case .selectionChanged: return "Not pasted: the selection changed"
         case .keysHeld: return "Not pasted: keys were held down"
+        case .terminal: return "Not pasted: this looks like a terminal"
+        case .unconfirmedField: return "Not pasted: couldn't confirm the text field"
         case .appChanged(let from, let to): return "Not pasted: you switched from \(from) to \(to)"
         }
     }

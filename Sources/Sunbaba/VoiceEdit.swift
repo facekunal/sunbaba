@@ -41,7 +41,10 @@ struct VoiceEdit {
         let instruction: Transcriber.Transcript
         do {
             instruction = try await transcribe()
+        } catch Transcriber.TranscriberError.notReady {
+            return .problem("Speech model isn't ready")
         } catch {
+            Log.editing.error("Transcription failed: \(String(describing: error), privacy: .public)")
             return .problem("Couldn't transcribe")
         }
         guard !isBlank(instruction.text) else { return .problem("Didn't hear an instruction") }
