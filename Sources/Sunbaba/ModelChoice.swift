@@ -198,6 +198,7 @@ struct Preferences {
     static let savesEveryNoteKey = "notes.saveEveryDictation"
     static let productivityCommandsKey = "dictation.productivityCommands"
     static let setupGuideKey = "setupGuide.state"
+    static let mediaKey = "dictation.media"
 
     var defaults: UserDefaults = .standard
 
@@ -236,6 +237,12 @@ struct Preferences {
     var areProductivityCommandsEnabled: Bool {
         get { defaults.object(forKey: Self.productivityCommandsKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.productivityCommandsKey) }
+    }
+
+    /// Music and videos are left alone unless a choice says otherwise.
+    var mediaWhileDictating: MediaWhileDictating {
+        get { defaults.string(forKey: Self.mediaKey).flatMap(MediaWhileDictating.init(rawValue:)) ?? .off }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.mediaKey) }
     }
 
     /// The on-screen pill. On unless turned off.
