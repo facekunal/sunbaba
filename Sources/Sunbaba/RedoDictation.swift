@@ -54,6 +54,13 @@ struct LastAudio {
         kept?.anchor = anchor
     }
 
+    /// A voice edit pasted something, possibly over the dictated text, so a
+    /// later redo shows its text to copy instead of replacing anything. The
+    /// audio and History entry stay the dictation's.
+    mutating func editPasted() {
+        kept?.anchor = nil
+    }
+
     /// Forgets the audio, or does nothing if `number` isn't the one held.
     mutating func drop(number: Int? = nil) {
         if let number, !holds(number) { return }
@@ -80,12 +87,13 @@ enum RedoAvailability: Equatable {
         isEnabled: Bool,
         hasAudio: Bool,
         isBusy: Bool,
+        isEditing: Bool = false,
         variants: [Speed: String],
         isDownloaded: (String) -> Bool
     ) -> RedoAvailability {
         guard isEnabled else { return .turnedOff }
         guard hasAudio else { return .nothingKept }
-        guard !isBusy else { return .busy }
+        guard !isBusy, !isEditing else { return .busy }
         guard let variant = variants[.moreAccurate] else { return .noModel }
         return isDownloaded(variant) ? .ready(variant) : .needsDownload(variant)
     }

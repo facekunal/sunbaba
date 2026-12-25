@@ -32,6 +32,13 @@ struct Shortcut: Equatable {
         displayName: "⌃⌥V"
     )
 
+    /// Edits the selected text by voice, unless changed.
+    static let controlOptionE = Shortcut(
+        keyCode: UInt16(kVK_ANSI_E),
+        modifiers: UInt32(controlKey | optionKey),
+        displayName: "⌃⌥E"
+    )
+
     /// Redoes the last dictation with the More accurate model, unless changed.
     static let controlOptionR = Shortcut(
         keyCode: UInt16(kVK_ANSI_R),
@@ -59,6 +66,12 @@ struct Shortcut: Equatable {
     /// Like `canPasteLast`, and pasting keeps its keys too.
     func canRedo(besides dictation: Shortcut, savingNotes: Shortcut, pasting: Shortcut) -> Bool {
         canPasteLast(besides: dictation, savingNotes: savingNotes) && !hasSameKeys(as: pasting)
+    }
+
+    /// Like `canRedo`, and redoing keeps its keys too.
+    func canEditSelection(besides dictation: Shortcut, savingNotes: Shortcut, pasting: Shortcut, redoing: Shortcut) -> Bool {
+        canPasteLast(besides: dictation, savingNotes: savingNotes)
+            && !hasSameKeys(as: pasting) && !hasSameKeys(as: redoing)
     }
 
     init(keyCode: UInt16, modifiers: UInt32, displayName: String) {
@@ -136,6 +149,37 @@ enum ModifierKey: CaseIterable {
     }
 }
 
+/// The keys each shortcut has, to keep two from sharing them.
+struct ShortcutAssignments {
+    enum Role: CaseIterable {
+        case dictation, saveNote, pasteLast, redo, edit
+    }
+
+    var dictation: Shortcut
+    var saveNote: Shortcut
+    var pasteLast: Shortcut
+    var redo: Shortcut
+    var edit: Shortcut
+
+    subscript(role: Role) -> Shortcut {
+        switch role {
+        case .dictation: return dictation
+        case .saveNote: return saveNote
+        case .pasteLast: return pasteLast
+        case .redo: return redo
+        case .edit: return edit
+        }
+    }
+
+    /// Whether `role` can't have `shortcut` because another one has those
+    /// keys, on or off. Only dictation may use ⌃⌥Space, which it falls back
+    /// to.
+    func isTaken(_ shortcut: Shortcut, changing role: Role) -> Bool {
+        if role != .dictation, shortcut.hasSameKeys(as: .controlOptionSpace) { return true }
+        return Role.allCases.contains { $0 != role && shortcut.hasSameKeys(as: self[$0]) }
+    }
+}
+
 /// Saves the chosen shortcut in the preferences. It's stored as plain
 /// fields so that it can be set with `defaults write`.
 struct ShortcutStore {
@@ -153,6 +197,11 @@ struct ShortcutStore {
     /// The store for the shortcut that pastes the last dictation.
     static func pasteLast(defaults: UserDefaults = .standard) -> ShortcutStore {
         ShortcutStore(defaults: defaults, key: "shortcut.pasteLast", fallback: .controlOptionV)
+    }
+
+    /// The store for the shortcut that edits the selected text.
+    static func editSelection(defaults: UserDefaults = .standard) -> ShortcutStore {
+        ShortcutStore(defaults: defaults, key: "shortcut.editSelection", fallback: .controlOptionE)
     }
 
     /// The store for the shortcut that redoes the last dictation.

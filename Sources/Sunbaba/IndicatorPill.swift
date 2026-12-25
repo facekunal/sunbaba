@@ -31,6 +31,7 @@ final class PillController {
     private var isListening = false
     private var pendingTranscriptions = 0
     private var handsFree: HandsFreeStatus?
+    private var isRewriting = false
     private var result: PillResult?
 
     private var showTask: Task<Void, Never>?
@@ -42,7 +43,7 @@ final class PillController {
     /// Called after every change in the microphone or in the number of
     /// dictations still being transcribed, and every half second during a
     /// hands-free dictation for its clock.
-    func update(isListening: Bool, pendingTranscriptions: Int, handsFree: HandsFreeStatus? = nil) {
+    func update(isListening: Bool, pendingTranscriptions: Int, handsFree: HandsFreeStatus? = nil, isRewriting: Bool = false) {
         if isListening, !self.isListening {
             // A new dictation: an earlier result is no longer news.
             clearResult()
@@ -50,6 +51,7 @@ final class PillController {
         self.isListening = isListening
         self.pendingTranscriptions = pendingTranscriptions
         self.handsFree = handsFree
+        self.isRewriting = isRewriting
         refresh()
     }
 
@@ -80,7 +82,8 @@ final class PillController {
             isListening: isListening,
             pendingTranscriptions: pendingTranscriptions,
             result: result,
-            handsFree: handsFree
+            handsFree: handsFree,
+            isRewriting: isRewriting
         )
     }
 
@@ -274,7 +277,7 @@ private struct PillView: View {
                     .foregroundStyle(status.isNearLimit ? Color.orange : Color.white)
             }
             .accessibilityLabel("Listening hands-free. \(state.text ?? "")")
-        case .transcribing:
+        case .transcribing, .rewriting:
             HStack(spacing: 6) {
                 Image(systemName: "ellipsis")
                 Text(state.text ?? "")

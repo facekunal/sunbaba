@@ -43,6 +43,16 @@ struct PasteTarget: Equatable {
 enum PasteHold: Equatable {
     case appChanged(from: String, to: String)
     case noTextField
+    /// The text to rewrite is no longer selected.
+    case selectionChanged
+    /// Keys stayed down, so ⌘V would have been another shortcut.
+    case keysHeld
+    /// An edit is never pasted into a terminal.
+    case terminal
+    /// The rewrite has line breaks, and the field may not be a text field.
+    case unconfirmedField
+    /// Another app has the keyboard, or it can't be told which does.
+    case focusElsewhere
     /// A redone dictation that can't safely replace what was pasted.
     case redone
 
@@ -57,6 +67,11 @@ enum PasteHold: Equatable {
     var title: String {
         switch self {
         case .noTextField: return "No text field to paste into"
+        case .selectionChanged: return "Not pasted: the selection changed"
+        case .keysHeld: return "Not pasted: keys were held down"
+        case .terminal: return "Not pasted: this looks like a terminal"
+        case .unconfirmedField: return "Not pasted: couldn't confirm the text field"
+        case .focusElsewhere: return "Not pasted: couldn't confirm where typing goes"
         case .appChanged(let from, let to): return "Not pasted: you switched from \(from) to \(to)"
         case .redone: return "Redone with the More accurate model"
         }
@@ -68,6 +83,16 @@ enum PasteHold: Equatable {
 /// in `PasteAnchor`.)
 enum FocusedFieldReader {
     private static let timeout: Float = 0.25
+
+    /// The app with keyboard focus, which a panel can have without being
+    /// the front app. Nil if it can't be read.
+    static func focusedProcess() -> pid_t? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, timeout)
+        guard let app = element(system, kAXFocusedApplicationAttribute) else { return nil }
+        var pid: pid_t = 0
+        return AXUIElementGetPid(app, &pid) == .success ? pid : nil
+    }
 
     static func read(of app: NSRunningApplication?) -> FocusedField {
         guard let app else { return .unknown }
