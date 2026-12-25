@@ -35,6 +35,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let recovery = RecoveryPanelController()
     /// The paste-last shortcut is being handled.
     private var isPastingLast = false
+    /// The last dictation's audio, in memory only, for a redo.
+    private var lastAudio = LastAudio()
+    /// The redo being run.
+    private var redoTask: Task<Void, Never>?
+    /// The More accurate model being downloaded for a redo.
+    private var redoDownload: String?
+    /// Stands for the redo among the dictations in flight.
+    private static let redoNumber = -1
     private lazy var notesWindow = NotesWindowController(model: notes)
     /// Cleanup and the dictionary, shared with the audio eval.
     private lazy var textPipeline = TextPipeline(corrector: corrector)
@@ -93,10 +101,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeFrontmostApp()
         shortcuts.onSaveNote = { [weak self] in self?.saveLastDictation() }
         shortcuts.onPasteLast = { [weak self] in self?.pasteLastDictation() }
+        shortcuts.onRedo = { [weak self] in self?.redoLastDictation() }
+        notes.onRedo = { [weak self] in self?.redoLastDictation() }
+        lastAudio.isEnabled = preferences.keepsLastAudio
+        shortcuts.isRedoEnabled = preferences.keepsLastAudio
         recovery.isPaused = { [weak self] in self?.audioCapture.isCapturing ?? false }
         notes.onClearHistory = { [weak self] in
             self?.keeper.forget()
             self?.uncounted = UncountedDictation()
+            self?.dropLastAudio()
         }
         shortcuts.onStart = { [weak self] in self?.startDictation() }
         shortcuts.onStop = { [weak self] in self?.stopDictation() }
@@ -147,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recorder.stop()
         shortcuts.stop()
         _ = stopCapture()
+        dropLastAudio()
     }
 
     /// Brings the window forward, or opens it.
@@ -233,7 +247,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timings.micStopped = .now
         // Only the length is logged, never the audio itself.
         Log.audio.info("Microphone released after \(audio.duration, format: .fixed(precision: 2), privacy: .public) s (\(audio.samples.count, privacy: .public) samples)")
-        transcribe(audio, timings: timings, effective: currentSettings, target: target, handsFreeStartApp: startApp)
+        let effective = currentSettings
+        keepLastAudio(audio, number: timings.number, effective: effective, target: target)
+        transcribe(audio, timings: timings, effective: effective, target: target, handsFreeStartApp: startApp)
     }
 
     /// Stops the microphone and throws the audio away, when another key was
@@ -326,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !text.isEmpty {
                     let id = self.recordDictation(rawTranscript: transcript.text, cleanedText: text, target: target)
                     let dictation = HeldDictation(id: id, text: text, seconds: audio.duration)
+                    self.lastDictationProduced(text, id: id, number: number)
                     timings.placed = await self.insert(text, into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: dictation)
                 } else {
                     self.setupGuide.report(.nothingHeard)
@@ -352,6 +369,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         target: PasteTarget?,
         handsFreeStartApp: pid_t?
     ) async -> ContinuousClock.Instant? {
+        // Only a new paragraph leaves a dictation to redo.
+        switch command {
+        case .newParagraph:
+            break
+        case .discard, .saveAsNote, .appendToLastNote:
+            lastAudio.drop(number: number)
+            refreshRedoButton()
+        }
         switch command {
         case .discard:
             pill.show(.productivity("Discarded"))
@@ -366,6 +391,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let id = recordDictation(rawTranscript: prefix, cleanedText: text + "\n", target: target)
                 // A line break on its own is an empty dictation and isn't counted.
                 held = HeldDictation(id: id, text: text, seconds: audioSeconds)
+                lastDictationProduced(text + "\n", id: id, number: number)
+            } else {
+                lastAudio.drop(number: number)
             }
             return await insert(text + "\n", into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: held)
         case .saveAsNote(let content):
@@ -574,7 +602,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let counting { countDelivered(counting) }
             return ContinuousClock.now
         }
-        let outcome = await textInserter.insert(text, into: target) { [weak self] in
+        // Where the text is about to go, so a redo can replace it there.
+        var anchor: PasteAnchor?
+        let remembersPlace = number.map { lastAudio.holds($0) } ?? false
+        let outcome = await textInserter.insert(text, into: target, beforePaste: {
+            if remembersPlace, let front = NSWorkspace.shared.frontmostApplication {
+                anchor = PasteAnchor.capture(processID: front.processIdentifier, text: text)
+            }
+            return true
+        }) { [weak self] in
             // Command-V just went out: say so now, not after the clipboard
             // restore wait. After hands-free, also say if the text went
             // to another app than the one in front at the start.
@@ -588,6 +624,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         switch outcome {
         case .pasted(let sentAt):
+            if let number { lastAudio.anchored(number: number, at: anchor) }
             Log.transcription.info("Pasted \(text.count, privacy: .public) characters at the cursor")
             if let counting { countDelivered(counting) }
             return sentAt
@@ -639,17 +676,254 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isPastingLast = true
         Task { @MainActor in
             defer { self.isPastingLast = false }
-            // The shortcut's own keys must be up, or the app may see them
-            // along with Command-V.
-            let deadline = ContinuousClock.now + .seconds(2)
-            while !NSEvent.modifierFlags.isDisjoint(with: [.control, .option, .shift, .command]),
-                  ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(30))
-            }
+            await self.waitForModifierRelease()
             self.recovery.close()
             // Counted here only if it was held back and hasn't been since.
             await self.insert(dictation.cleanedText, into: nil, dictation: nil, handsFreeStartApp: nil, counting: self.uncounted.waiting(dictation.id))
         }
+    }
+
+    /// A shortcut's own keys must be up before Command-V, or the app may see
+    /// them along with it.
+    private func waitForModifierRelease() async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !NSEvent.modifierFlags.isDisjoint(with: [.control, .option, .shift, .command]),
+              ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    // MARK: - Redo
+
+    private func keepLastAudio(_ audio: CapturedAudio, number: Int, effective: DictationSettings, target: PasteTarget?) {
+        lastAudio.keep(audio, number: number, settings: effective, target: target)
+        // A newer dictation supersedes a redo still running.
+        if lastAudio.holds(number) { finishDictation(Self.redoNumber) }
+        refreshRedoButton()
+    }
+
+    private func dropLastAudio() {
+        lastAudio.drop()
+        finishDictation(Self.redoNumber)
+        refreshRedoButton()
+    }
+
+    private func lastDictationProduced(_ text: String, id: UUID, number: Int) {
+        lastAudio.produced(number: number, id: id, text: text)
+        refreshRedoButton()
+    }
+
+    private func refreshRedoButton() {
+        notes.redoableID = lastAudio.redoableID
+    }
+
+    private func setKeepsLastAudio(_ isOn: Bool) {
+        preferences.keepsLastAudio = isOn
+        settings.keepsLastAudio = isOn
+        if !isOn { dropLastAudio() }
+        lastAudio.isEnabled = isOn
+        shortcuts.isRedoEnabled = isOn
+    }
+
+    /// From the redo shortcut or the button on the newest History entry.
+    private func redoLastDictation() {
+        guard redoTask == nil else {
+            pill.show(.problem(.productivityFailed("Already redoing")))
+            return
+        }
+        let availability = RedoAvailability.check(
+            isEnabled: preferences.keepsLastAudio,
+            hasAudio: lastAudio.kept != nil,
+            // An insert still going on hasn't recorded where its text is.
+            isBusy: audioCapture.isCapturing || !dictationsInFlight.isEmpty || isPastingLast
+                || textInserter.isBusy || isLoadingModel,
+            variants: speedVariants,
+            isDownloaded: { Transcriber.isDownloaded($0) }
+        )
+        switch availability {
+        case .turnedOff:
+            pill.show(.problem(.productivityFailed("Keeping the last audio is off")))
+        case .nothingKept:
+            pill.show(.problem(.productivityFailed("Nothing to redo")))
+        case .busy:
+            pill.show(.problem(.productivityFailed("Still busy. Try again.")))
+        case .noModel:
+            pill.show(.problem(.productivityFailed("This Mac has no More accurate model")))
+        case .needsDownload(let variant):
+            // Its alert waits for the shortcut's event handler to return.
+            RunLoop.main.perform { [weak self] in
+                MainActor.assumeIsolated { self?.offerRedoDownload(of: variant) }
+            }
+        case .ready(let variant):
+            guard let kept = lastAudio.kept else { return }
+            startRedo(of: kept, variant: variant)
+        }
+    }
+
+    private func startRedo(of kept: LastAudio.Kept, variant: String) {
+        dictationsInFlight.insert(Self.redoNumber)
+        updateIndicator()
+        redoTask = Task { @MainActor in
+            defer {
+                self.redoTask = nil
+                self.finishDictation(Self.redoNumber)
+            }
+            let started = ContinuousClock.now
+            do {
+                let effective = kept.settings
+                let transcript = try await self.redoTranscript(of: kept, variant: variant)
+                // Only the time is logged, never the audio or the text.
+                let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
+                Log.latency.info("Redo of dictation \(kept.number, privacy: .public) (\(kept.audio.duration, format: .fixed(precision: 2), privacy: .public) s of audio): model and transcription \(elapsed, privacy: .public) ms")
+
+                // A redo never saves, appends or discards; only "new
+                // paragraph" is honoured.
+                var spoken = transcript
+                var suffix = ""
+                if effective.areProductivityCommandsEnabled,
+                   case .newParagraph(let prefix) = ProductivityCommand.parse(transcript.text) {
+                    spoken = Transcriber.Transcript(text: prefix, language: transcript.language)
+                    suffix = "\n"
+                }
+                let (cleaned, _) = await self.textPipeline.run(spoken, settings: self.pipelineSettings(effective))
+                // A newer dictation, or the audio being dropped, ends it.
+                guard self.lastAudio.holds(kept.number) else { return }
+                guard !cleaned.isEmpty else {
+                    self.pill.show(.problem(.productivityFailed("Nothing heard")))
+                    return
+                }
+                self.finishDictation(Self.redoNumber)
+                await self.deliverRedo(cleaned + suffix, rawTranscript: transcript.text, number: kept.number)
+            } catch {
+                Log.transcription.error("Redo failed: \(String(describing: error), privacy: .public)")
+                if self.lastAudio.holds(kept.number) {
+                    self.pill.show(.problem(.transcriptionFailed))
+                }
+            }
+        }
+    }
+
+    /// Transcribes with the More accurate model. It's used as it is if the
+    /// Speed setting already loaded it; otherwise it's loaded for this redo
+    /// only and freed afterwards, so dictation keeps its own model.
+    private func redoTranscript(of kept: LastAudio.Kept, variant: String) async throws -> Transcriber.Transcript {
+        let effective = kept.settings
+        let words = effective.givesWhisperHints && !isDictionaryLocked ? dictionary.enabledWords : []
+        if let transcript = try await transcriber.transcribe(kept.audio, ifLoaded: variant, languages: effective.languages, promptWords: words) {
+            return transcript
+        }
+        let accurate = Transcriber()
+        try await accurate.prepare(variant: variant)
+        await accurate.setPromptWords(words)
+        return try await accurate.transcribe(kept.audio, languages: effective.languages)
+    }
+
+    /// Replaces the pasted text if it's verifiably still there, and otherwise
+    /// shows the new text with Copy. Never pastes a second copy.
+    private func deliverRedo(_ text: String, rawTranscript: String, number: Int) async {
+        guard let kept = lastAudio.kept, kept.number == number else { return }
+        if kept.anchor?.pasted.text == text {
+            pill.show(.productivity("Same text"))
+            return
+        }
+
+        // The redone text is a new History entry; the old one's transcript
+        // is never rewritten. It's counted only if the first try wasn't.
+        var counting: HeldDictation?
+        if let entryID = kept.entryID, kept.text == text {
+            counting = uncounted.waiting(entryID)
+        } else {
+            let id = recordDictation(rawTranscript: rawTranscript, cleanedText: text, target: kept.target)
+            if let oldID = kept.entryID {
+                counting = uncounted.redone(oldID, as: id, text: text)
+            } else {
+                counting = HeldDictation(id: id, text: text, seconds: kept.audio.duration)
+            }
+            lastDictationProduced(text, id: id, number: number)
+        }
+
+        guard let anchor = kept.anchor, Permission.accessibility.status == .granted else {
+            showRedone(text, counting: counting)
+            return
+        }
+        await waitForModifierRelease()
+        guard lastAudio.holds(number) else { return }
+        let target = PasteTarget(processID: anchor.processID, name: kept.target?.name ?? "another app")
+        let outcome = await textInserter.insert(text, into: target, beforePaste: { [weak self] in
+            guard let self, !self.audioCapture.isCapturing, self.lastAudio.holds(number) else { return false }
+            return anchor.select()
+        }) { [weak self] in
+            self?.pill.show(.done)
+        }
+        switch outcome {
+        case .pasted:
+            Log.transcription.info("Replaced the dictation with \(text.count, privacy: .public) characters")
+            lastAudio.anchored(number: number, at: anchor.replaced(with: text))
+            if let counting { countDelivered(counting) }
+        case .copiedOnly:
+            pill.show(.problem(.copiedOnly))
+            if let counting { countDelivered(counting) }
+        case .held:
+            // Nothing to show if a newer dictation replaced this one.
+            guard lastAudio.holds(number) else { return }
+            showRedone(text, counting: counting)
+        }
+    }
+
+    private func showRedone(_ text: String, counting: HeldDictation?) {
+        Log.transcription.info("Showing \(text.count, privacy: .public) redone characters to copy")
+        let shortcut = shortcuts.pasteFailure == nil ? shortcuts.pasteShortcut.displayName : nil
+        if let counting { uncounted.hold(counting) }
+        recovery.show(text, reason: .redone, pasteShortcut: shortcut) { [weak self] in
+            guard let self, let counting, let waiting = self.uncounted.waiting(counting.id) else { return }
+            self.countDelivered(waiting)
+        }
+    }
+
+    /// Asks before downloading the More accurate model. The Speed setting and
+    /// the model in use stay as they are.
+    private func offerRedoDownload(of variant: String) {
+        guard redoDownload == nil else {
+            pill.show(.problem(.productivityFailed("Still downloading the More accurate model")))
+            return
+        }
+        let size = ModelCatalog.downloadSizeText(of: variant).map { " (\($0))" } ?? ""
+        let alert = NSAlert()
+        alert.messageText = "Download the More accurate model?"
+        alert.informativeText = "A redo uses \(variant)\(size), which isn’t downloaded yet. Your Speed setting stays as it is."
+        alert.addButton(withTitle: "Download")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        // Set first, so another press while the alert is up can't open a second.
+        redoDownload = variant
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            redoDownload = nil
+            return
+        }
+        settings.redoDownloadNote = "Downloading the More accurate model…"
+        Task { @MainActor in
+            do {
+                // Loaded once to be sure it works, then freed.
+                try await Transcriber().prepare(variant: variant) { phase in
+                    Task { @MainActor in self.showRedoDownload(phase) }
+                }
+                self.redoDownload = nil
+                self.settings.redoDownloadNote = nil
+                self.pill.show(.productivity("More accurate model ready. Redo again."))
+            } catch {
+                Log.transcription.error("Couldn't get the model for a redo: \(String(describing: error), privacy: .public)")
+                self.redoDownload = nil
+                self.settings.redoDownloadNote = "Couldn’t download the More accurate model. Redo again to retry."
+                self.pill.show(.problem(.productivityFailed("Couldn't download the model")))
+            }
+            self.refreshSpeedChoices()
+        }
+    }
+
+    private func showRedoDownload(_ phase: Transcriber.LoadPhase) {
+        guard redoDownload != nil, case .downloading(let fraction) = phase else { return }
+        let percent = Int((min(max(fraction, 0), 1) * 100).rounded(.down))
+        settings.redoDownloadNote = "Downloading the More accurate model… \(percent)%"
     }
 
     // MARK: - Notes
@@ -886,6 +1160,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if speed == preferences.speed, modelFailure == nil { return }
+        if variant == redoDownload {
+            settings.speedNote = "That model is already downloading for a redo."
+            return
+        }
         if !confirmed, !Transcriber.isDownloaded(variant) {
             settings.pendingDownload = SettingsModel.PendingDownload(
                 speed: speed,
@@ -925,6 +1203,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.pasteShortcut = shortcuts.pasteShortcut.displayName
         settings.isDefaultPasteShortcut = shortcuts.pasteShortcut.hasSameKeys(as: .controlOptionV)
         settings.pasteShortcutNote = shortcuts.pasteFailure
+        settings.redoShortcut = shortcuts.redoShortcut.displayName
+        settings.isDefaultRedoShortcut = shortcuts.redoShortcut.hasSameKeys(as: .controlOptionR)
+        settings.redoShortcutNote = shortcuts.redoFailure
         if let plan = shortcuts.plan {
             settings.activeShortcut = plan.active.displayName
             settings.shortcutNote = plan.active == plan.configured
@@ -957,6 +1238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .dictation: result = shortcuts.change(to: shortcut)
             case .note: result = shortcuts.changeNoteShortcut(to: shortcut)
             case .paste: result = shortcuts.changePasteShortcut(to: shortcut)
+            case .redo: result = shortcuts.changeRedoShortcut(to: shortcut)
             }
             switch result {
             case .applied: settings.recorder = .idle
@@ -1065,6 +1347,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.onResetPasteShortcut = { [weak self] in
             self?.resetShortcut(.paste, to: .controlOptionV) { $0.changePasteShortcut(to: $1) }
         }
+        settings.onResetRedoShortcut = { [weak self] in
+            self?.resetShortcut(.redo, to: .controlOptionR) { $0.changeRedoShortcut(to: $1) }
+        }
+        settings.keepsLastAudio = preferences.keepsLastAudio
+        settings.onSetKeepsLastAudio = { [weak self] isOn in self?.setKeepsLastAudio(isOn) }
         settings.isHistoryEnabled = preferences.isHistoryEnabled
         settings.onSetHistoryEnabled = { [weak self] enabled in
             guard let self else { return }

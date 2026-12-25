@@ -75,6 +75,16 @@ A small popup above the bottom of the screen shows the text with a **Copy** butt
 
 Many apps (VS Code and Telegram among them) don't tell macOS whether a text field is focused, so Sunbaba pastes there as usual. **⌃⌥V** pastes your last dictation again, wherever the cursor is now, even with History off (change it under **Notes** in the window). Until you quit, the last one is kept in memory.
 
+### Redo with the More accurate model
+
+When a dictation comes out wrong, press **⌃⌥R** (change it under **Dictation** in the window), or use **Redo with More accurate** on the newest History entry. Sunbaba transcribes the same audio again with the More accurate model, whatever **Speed** is set to, using the languages and app settings of the original, then cleans it up as usual.
+
+The new text replaces the old only when Sunbaba can see that the old text is still where it pasted it, in the same field, with the cursor right after it. Otherwise, and in apps that don't report their text (and always from the History button), a popup shows the new text with **Copy**. Nothing is pasted twice. The redone text is added to History as a new entry.
+
+The model is loaded for each redo and freed afterwards, unless **Speed** already uses it, so a redo takes longer than a dictation. If it isn't downloaded, Sunbaba asks first; your Speed setting doesn't change.
+
+To make this possible the audio of your latest dictation is held in memory, never on disk, until the next dictation or until you quit. Turn off **Keep the last dictation's audio for a redo** to hold none.
+
 ### Notes and History
 
 **Notes…** (⌘N) opens a window with two lists, newest first. Each keeps what was heard, the text that was pasted, and the app it went into.

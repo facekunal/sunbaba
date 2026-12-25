@@ -75,6 +75,14 @@ final class NotesModel: ObservableObject {
     @Published private(set) var savedIDs: Set<UUID> = []
     /// Called after History is cleared, to forget the copy in memory.
     var onClearHistory: (() -> Void)?
+    /// The dictation whose audio is still held, so it can be redone.
+    @Published var redoableID: UUID?
+    var onRedo: (() -> Void)?
+
+    /// Only the newest entry, and only with its own audio.
+    func canRedo(_ dictation: Note) -> Bool {
+        dictation.id == redoableID && dictation.id == history.first?.id
+    }
 
     @Published var query = "" {
         didSet { reload() }
