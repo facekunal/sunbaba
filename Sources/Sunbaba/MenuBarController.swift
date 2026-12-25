@@ -14,7 +14,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let openItem = NSMenuItem(title: "Open Sunbaba…", action: nil, keyEquivalent: ",")
     private let notesItem = NSMenuItem(title: "Notes…", action: nil, keyEquivalent: "")
     private let dot = NSView()
+    private let originalItem = NSMenuItem(title: "Copy Text Before Last Edit", action: nil, keyEquivalent: "")
 
+    /// Called when "Copy Text Before Last Edit" is chosen.
+    var onCopyOriginal: (() -> Void)?
     /// Called just before the menu opens, so its contents can be refreshed.
     var onMenuWillOpen: (() -> Void)?
     /// Called when "Open Sunbaba…" is chosen.
@@ -56,6 +59,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guideItem.target = self
         menu.addItem(guideItem)
 
+        originalItem.action = #selector(originalChosen(_:))
+        originalItem.target = self
+        originalItem.isHidden = true
+        menu.addItem(originalItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
@@ -80,6 +88,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func setHotKeyHint(_ text: String) {
         hotKeyHintItem.title = text
         hotKeyHintItem.isHidden = false
+    }
+
+    /// Offers the text an edit replaced, once there is one.
+    func showCopyOriginal() {
+        originalItem.isHidden = false
     }
 
     /// Shows or hides the red dot, and sets the icon on "Open Sunbaba…":
@@ -119,6 +132,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let fallback = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Sunbaba")
         fallback?.isTemplate = true
         return fallback
+    }
+
+    @objc private func originalChosen(_ sender: NSMenuItem) {
+        onCopyOriginal?()
     }
 
     @objc private func openChosen(_ sender: NSMenuItem) {

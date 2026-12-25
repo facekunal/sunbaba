@@ -27,6 +27,8 @@ final class SettingsModel: ObservableObject {
         case note
         /// Pastes the last dictation.
         case paste
+        /// Edits the selected text by voice.
+        case edit
     }
 
     enum ModelStatus: Equatable {
@@ -91,6 +93,13 @@ final class SettingsModel: ObservableObject {
     @Published var isDefaultPasteShortcut = true
     /// Why the paste-last shortcut doesn't work, or nil.
     @Published var pasteShortcutNote: String?
+    @Published var isVoiceEditEnabled = false
+    @Published var editShortcut = Shortcut.controlOptionE.displayName
+    @Published var isDefaultEditShortcut = true
+    /// Why the edit shortcut doesn't work, or nil.
+    @Published var editShortcutNote: String?
+    /// Why selected text can't be rewritten on this Mac, or nil if it can.
+    @Published var editUnavailableReason: String?
     @Published var isHistoryEnabled = true
     @Published var savesEveryDictationAsNote = false
     /// Dictations, words and time for today, the last 7 days and all time.
@@ -140,6 +149,8 @@ final class SettingsModel: ObservableObject {
     var onRecordShortcut: ((ShortcutTarget) -> Void)?
     var onResetNoteShortcut: (() -> Void)?
     var onResetPasteShortcut: (() -> Void)?
+    var onSetVoiceEditEnabled: ((Bool) -> Void)?
+    var onResetEditShortcut: (() -> Void)?
     var onSetHistoryEnabled: ((Bool) -> Void)?
     var onSetSavesEveryDictationAsNote: ((Bool) -> Void)?
     var onResetUsage: (() -> Void)?
@@ -416,6 +427,7 @@ private struct DictationSection: View {
                 }
             }
             HandsFreeRow(model: model)
+            VoiceEditRow(model: model)
             ProductivityCommandsRow(model: model)
             SpeedRow(model: model)
             ModelStatusRow(model: model)
@@ -474,7 +486,8 @@ struct ShortcutRow: View {
         case .rejected:
             return "Use fn, a right-hand modifier, or a key with ⌘ or ⌃, so it doesn't get in the way of typing."
         case .clash(let name):
-            let use = name == model.pasteShortcut ? "pastes the last dictation" : "saves notes"
+            let use = model.isVoiceEditEnabled && name == model.editShortcut ? "edits selected text"
+                : name == model.pasteShortcut ? "pastes the last dictation" : "saves notes"
             return "\(name) \(use). Still using \(model.shortcut)."
         case .taken(let name):
             return "\(name) is used by another app. Still using \(model.shortcut)."
@@ -484,7 +497,39 @@ struct ShortcutRow: View {
     }
 }
 
-/// A shortcut that does something with the last dictation.
+/// Rewriting selected text by voice, and its shortcut.
+private struct VoiceEditRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Edit selected text by voice", isOn: Binding(
+                get: { model.isVoiceEditEnabled },
+                set: { model.onSetVoiceEditEnabled?($0) }
+            ))
+            // Off stays possible if the model goes away later.
+            .disabled(model.editUnavailableReason != nil && !model.isVoiceEditEnabled)
+            Text(model.editUnavailableReason
+                ?? "Select text, hold the shortcut and say what to change, such as “make it shorter”.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if model.isVoiceEditEnabled {
+            ActionShortcutRow(
+                model: model,
+                target: .edit,
+                title: "Edit selected text (hold)",
+                shortcut: model.editShortcut,
+                isDefault: model.isDefaultEditShortcut,
+                note: model.editShortcutNote,
+                onReset: { model.onResetEditShortcut?() }
+            )
+        }
+    }
+}
+
+/// A shortcut besides the dictation one.
 private struct ActionShortcutRow: View {
     @ObservedObject var model: SettingsModel
     let target: SettingsModel.ShortcutTarget
@@ -557,6 +602,7 @@ private struct ActionShortcutRow: View {
     private func use(of name: String) -> String {
         if target != .note, name == model.noteShortcut { return "saving notes" }
         if target != .paste, name == model.pasteShortcut { return "pasting the last dictation" }
+        if target != .edit, model.isVoiceEditEnabled, name == model.editShortcut { return "editing selected text" }
         return "dictation"
     }
 }

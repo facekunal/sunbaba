@@ -2,6 +2,24 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
+/// What a press of the edit shortcut means while dictation may be going on.
+/// The two share the microphone, so only one records at a time.
+enum EditPress: Equatable {
+    case start
+    /// The dictation shortcut is a modifier that is also one of the edit
+    /// shortcut's keys, so its hold wasn't meant as dictation.
+    case discardDictationThenStart
+    case ignore
+
+    static func decide(dictation: DictationGesture.State, isModifierHeld: Bool) -> EditPress {
+        switch dictation {
+        case .idle: return .start
+        case .held where isModifierHeld: return .discardDictationThenStart
+        case .held, .tapped, .handsFree, .waitingForRelease: return .ignore
+        }
+    }
+}
+
 /// Listens for the chosen hold-to-talk shortcut: through Carbon for a key
 /// combination, through `ModifierKeyMonitor` for a modifier on its own.
 /// `DictationGesture` turns its presses and releases into holds, and into
@@ -34,6 +52,11 @@ final class ShortcutController {
     var onSaveNote: (() -> Void)?
     /// The paste-last-dictation shortcut was pressed.
     var onPasteLast: (() -> Void)?
+    /// The edit shortcut was pressed, let go, or stopped being listened
+    /// for while down.
+    var onEditStart: (() -> Void)?
+    var onEditStop: (() -> Void)?
+    var onEditCancel: (() -> Void)?
     /// What's listened for changed, or setting it up failed.
     var onChange: (() -> Void)?
 
@@ -50,6 +73,10 @@ final class ShortcutController {
     private let pasteHotKey = HoldToTalkHotKey(id: 4)
     /// Why the paste-last shortcut doesn't work, if it doesn't.
     private(set) var pasteFailure: String?
+    private let editStore = ShortcutStore.editSelection()
+    private let editHotKey = HoldToTalkHotKey(id: 69)
+    /// Why the edit shortcut doesn't work, if it doesn't.
+    private(set) var editFailure: String?
     private var gesture = DictationGesture()
     private var doubleTapTimer: Timer?
     private(set) var plan: ShortcutPlan?
@@ -67,6 +94,18 @@ final class ShortcutController {
 
     /// The saved paste-last shortcut, ⌃⌥V by default.
     var pasteShortcut: Shortcut { pasteStore.load() }
+
+    /// The saved edit shortcut, ⌃⌥E by default.
+    var editShortcut: Shortcut { editStore.load() }
+
+    /// Off by default. Off, the edit shortcut isn't registered.
+    var isEditEnabled = false {
+        didSet {
+            guard isEditEnabled != oldValue, plan != nil, !isSuspended else { return }
+            registerEditShortcut()
+            onChange?()
+        }
+    }
 
     /// Double-tap to start hands-free. Off, every release pastes.
     var isHandsFreeEnabled: Bool {
@@ -86,16 +125,36 @@ final class ShortcutController {
     }
 
     init() {
-        hotKey.onPress = { [weak self] in self?.perform { $0.press(at: .now) } }
+        hotKey.onPress = { [weak self] in self?.dictationPressed() }
         hotKey.onRelease = { [weak self] in self?.perform { $0.release(at: .now) } }
-        monitor.onPress = { [weak self] in self?.perform { $0.press(at: .now) } }
+        monitor.onPress = { [weak self] in self?.dictationPressed() }
         monitor.onRelease = { [weak self] in self?.perform { $0.release(at: .now) } }
         monitor.onDiscard = { [weak self] in self?.perform { $0.otherKeyPressed() } }
         noteHotKey.onPress = { [weak self] in self?.onSaveNote?() }
         pasteHotKey.onPress = { [weak self] in self?.onPasteLast?() }
+        editHotKey.onPress = { [weak self] in self?.editPressed() }
+        editHotKey.onRelease = { [weak self] in self?.onEditStop?() }
         escape.onPress = { [weak self] in
             Log.hotKey.info("Hands-free cancelled with Esc")
             self?.cancel()
+        }
+    }
+
+    private func dictationPressed() {
+        // The edit shortcut has the microphone.
+        guard !editHotKey.isHeld else { return }
+        perform { $0.press(at: .now) }
+    }
+
+    private func editPressed() {
+        switch EditPress.decide(dictation: gesture.state, isModifierHeld: monitor.isHeld) {
+        case .start:
+            onEditStart?()
+        case .discardDictationThenStart:
+            perform { $0.otherKeyPressed() }
+            onEditStart?()
+        case .ignore:
+            break
         }
     }
 
@@ -120,7 +179,7 @@ final class ShortcutController {
         // Switching mid-hold or mid-hands-free would lose the release or
         // the stopping tap and leave the microphone open, so wait for the
         // next call.
-        if wanted != plan, !hotKey.isHeld, !monitor.isHeld, !gesture.isBusy {
+        if wanted != plan, !hotKey.isHeld, !monitor.isHeld, !editHotKey.isHeld, !gesture.isBusy {
             plan = wanted
             activate(wanted)
         }
@@ -135,6 +194,7 @@ final class ShortcutController {
         escape.unregister()
         noteHotKey.unregister()
         pasteHotKey.unregister()
+        unregisterEditShortcut()
         doubleTapTimer?.invalidate()
         doubleTapTimer = nil
         plan = nil
@@ -163,7 +223,8 @@ final class ShortcutController {
     /// if this wasn't suspended).
     func change(to shortcut: Shortcut) -> ChangeResult {
         guard shortcut.isAllowed else { return .rejected }
-        guard !shortcut.hasSameKeys(as: noteShortcut), !shortcut.hasSameKeys(as: pasteShortcut) else { return .clash }
+        guard !shortcut.hasSameKeys(as: noteShortcut), !shortcut.hasSameKeys(as: pasteShortcut),
+              !isUsedForEditing(shortcut) else { return .clash }
         let wasSuspended = isSuspended
         suspend()
         defer {
@@ -190,15 +251,52 @@ final class ShortcutController {
     func changeNoteShortcut(to shortcut: Shortcut) -> ChangeResult {
         guard shortcut.isAllowed, shortcut.modifierKey == nil else { return .rejected }
         guard shortcut.canSaveNotes(besides: configured),
-              !shortcut.hasSameKeys(as: pasteShortcut) else { return .clash }
+              !shortcut.hasSameKeys(as: pasteShortcut),
+              !isUsedForEditing(shortcut) else { return .clash }
         return changeAction(to: shortcut, hotKey: noteHotKey, store: noteStore, name: "Save-as-note")
     }
 
     /// Like `change(to:)`, for the paste-last shortcut.
     func changePasteShortcut(to shortcut: Shortcut) -> ChangeResult {
         guard shortcut.isAllowed, shortcut.modifierKey == nil else { return .rejected }
-        guard shortcut.canPasteLast(besides: configured, savingNotes: noteShortcut) else { return .clash }
+        guard shortcut.canPasteLast(besides: configured, savingNotes: noteShortcut),
+              !isUsedForEditing(shortcut) else { return .clash }
         return changeAction(to: shortcut, hotKey: pasteHotKey, store: pasteStore, name: "Paste-last")
+    }
+
+    /// Like `change(to:)`, for the edit shortcut.
+    func changeEditShortcut(to shortcut: Shortcut) -> ChangeResult {
+        guard shortcut.isAllowed, shortcut.modifierKey == nil else { return .rejected }
+        guard shortcut.canEditSelection(besides: configured, savingNotes: noteShortcut, pasting: pasteShortcut)
+        else { return .clash }
+        return changeAction(to: shortcut, hotKey: editHotKey, store: editStore, name: "Edit-selection")
+    }
+
+    private func isUsedForEditing(_ shortcut: Shortcut) -> Bool {
+        isEditEnabled && shortcut.hasSameKeys(as: editShortcut)
+    }
+
+    /// `unregister()` reports no release, so an edit that is recording is
+    /// cancelled.
+    private func unregisterEditShortcut() {
+        let wasHeld = editHotKey.isHeld
+        editHotKey.unregister()
+        if wasHeld { onEditCancel?() }
+    }
+
+    private func registerEditShortcut() {
+        unregisterEditShortcut()
+        editFailure = nil
+        guard isEditEnabled else { return }
+        let shortcut = editShortcut
+        let use = shortcut.hasSameKeys(as: noteShortcut) ? "saving notes"
+            : shortcut.hasSameKeys(as: pasteShortcut) ? "pasting the last dictation"
+            : "dictation"
+        editFailure = register(
+            shortcut, on: editHotKey,
+            isFree: shortcut.canEditSelection(besides: configured, savingNotes: noteShortcut, pasting: pasteShortcut),
+            usedBy: use
+        )
     }
 
     private func changeAction(to shortcut: Shortcut, hotKey: HoldToTalkHotKey, store: ShortcutStore, name: String) -> ChangeResult {
@@ -261,6 +359,7 @@ final class ShortcutController {
         defer { onChange?() }
         registerNoteShortcut()
         registerPasteShortcut()
+        registerEditShortcut()
 
         let shortcut = plan.active
         if let key = shortcut.modifierKey {

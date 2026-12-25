@@ -43,6 +43,10 @@ struct PasteTarget: Equatable {
 enum PasteHold: Equatable {
     case appChanged(from: String, to: String)
     case noTextField
+    /// The text to rewrite is no longer selected.
+    case selectionChanged
+    /// Keys stayed down, so ⌘V would have been another shortcut.
+    case keysHeld
 
     /// Nil pastes. A missing target or front app pastes too.
     static func reason(target: PasteTarget?, front: PasteTarget?, field: () -> FocusedField) -> PasteHold? {
@@ -55,6 +59,8 @@ enum PasteHold: Equatable {
     var title: String {
         switch self {
         case .noTextField: return "No text field to paste into"
+        case .selectionChanged: return "Not pasted: the selection changed"
+        case .keysHeld: return "Not pasted: keys were held down"
         case .appChanged(let from, let to): return "Not pasted: you switched from \(from) to \(to)"
         }
     }

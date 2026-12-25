@@ -1,0 +1,450 @@
+import AppKit
+import Carbon.HIToolbox
+import Foundation
+import Testing
+@testable import Sunbaba
+
+struct SelectionRewriterTests {
+    private func rewriter(
+        budget: Duration = .seconds(5),
+        unavailable: String? = nil,
+        answer: @escaping @Sendable (String) async throws -> String = { _ in "Shorter." }
+    ) -> SelectionRewriter {
+        SelectionRewriter(budget: budget, unavailable: { _ in unavailable }, generate: answer)
+    }
+
+    @Test func rewritesTheSelection() async {
+        let outcome = await rewriter().rewrite("A long sentence.", instruction: "make it shorter", language: "en")
+        #expect(outcome == .rewritten("Shorter."))
+    }
+
+    @Test func withoutAModelNothingIsAsked() async {
+        let outcome = await rewriter(unavailable: "No model", answer: { _ in
+            Issue.record("The model was asked")
+            return ""
+        }).rewrite("Text", instruction: "fix it", language: "en")
+        #expect(outcome == .unavailable("No model"))
+    }
+
+    @Test func aSlowModelTimesOut() async {
+        let outcome = await rewriter(budget: .milliseconds(20), answer: { _ in
+            try await Task.sleep(for: .seconds(5))
+            return "Late"
+        }).rewrite("Text", instruction: "fix it", language: "en")
+        #expect(outcome == .timedOut)
+    }
+
+    @Test func theBudgetIsMuchLongerThanTheOneForCorrections() {
+        #expect(SelectionRewriter.rewriteBudget >= .seconds(5))
+    }
+
+    @Test func surroundingWhitespaceIsKept() async {
+        let outcome = await rewriter(answer: { _ in "\nNew text.  " })
+            .rewrite("  Old text.\n\n", instruction: "fix it", language: "en")
+        #expect(outcome == .rewritten("  New text.\n\n"))
+    }
+
+    @Test(arguments: ["", "  \n "])
+    func anEmptyAnswerIsNotPasted(answer: String) async {
+        let outcome = await rewriter(answer: { _ in answer }).rewrite("Text", instruction: "fix it", language: "en")
+        #expect(outcome == .empty)
+    }
+
+    @Test func theSameTextBackIsReportedAsUnchanged() async {
+        let outcome = await rewriter(answer: { _ in "Text" }).rewrite("Text", instruction: "fix it", language: "en")
+        #expect(outcome == .unchanged)
+    }
+
+    @Test func aVeryLongSelectionIsRefused() async {
+        let long = String(repeating: "a", count: SelectionRewriter.maximumSelectionLength + 1)
+        let outcome = await rewriter().rewrite(long, instruction: "fix it", language: "en")
+        #expect(outcome == .tooLong)
+    }
+
+    @Test func theFailureHoldsOnlyTheKindOfError() async {
+        struct Secret: Error { let text = "secret" }
+        let outcome = await rewriter(answer: { _ in throw Secret() }).rewrite("Text", instruction: "fix it", language: "en")
+        #expect(outcome == .failed("Secret"))
+    }
+
+    @Test func thePromptHoldsTheInstructionAndTheText() {
+        let prompt = SelectionRewriter.prompt(text: "Hello there", instruction: "be formal")
+        #expect(prompt.contains("be formal"))
+        #expect(prompt.contains("Hello there"))
+    }
+}
+
+/// Counts what the flow did, from closures.
+@MainActor
+private final class EditSpy {
+    var transcriptions = 0
+    var rewrites = 0
+    var replacements: [String] = []
+}
+
+@MainActor
+struct VoiceEditFlowTests {
+    private let selection = EditSelection(text: "A long sentence.", origin: .clipboard)
+
+    private func run(
+        read: SelectionRead,
+        instruction: String = "make it shorter",
+        rewrite: SelectionRewriter.Outcome = .rewritten("Short."),
+        replace: TextInserter.ReplaceOutcome = .pasted,
+        spy: EditSpy
+    ) async -> VoiceEdit.Result {
+        await VoiceEdit(
+            readSelection: { read },
+            transcribe: {
+                spy.transcriptions += 1
+                return Transcriber.Transcript(text: instruction, language: "en")
+            },
+            rewrite: { _, _, _ in
+                spy.rewrites += 1
+                return rewrite
+            },
+            replace: { _, text in
+                spy.replacements.append(text)
+                return replace
+            }
+        ).run()
+    }
+
+    @Test func replacesTheSelectionAndReturnsTheOriginal() async {
+        let spy = EditSpy()
+        let result = await run(read: .selection(selection), spy: spy)
+        #expect(result == .replaced(original: "A long sentence."))
+        #expect(spy.replacements == ["Short."])
+    }
+
+    @Test func withNoSelectionNothingIsChanged() async {
+        let spy = EditSpy()
+        let result = await run(read: .nothingSelected, spy: spy)
+        #expect(result == .problem("No text selected"))
+        #expect(spy.transcriptions == 0)
+        #expect(spy.rewrites == 0)
+        #expect(spy.replacements.isEmpty)
+    }
+
+    @Test func aSelectionOfOnlySpacesCountsAsNone() async {
+        let spy = EditSpy()
+        let result = await run(read: .selection(EditSelection(text: " \n", origin: .clipboard)), spy: spy)
+        #expect(result == .problem("No text selected"))
+        #expect(spy.replacements.isEmpty)
+    }
+
+    @Test(arguments: [SelectionRead.keysHeld, .secureField, .terminal, .appChanged])
+    func anUnreadableSelectionChangesNothing(read: SelectionRead) async {
+        let spy = EditSpy()
+        let result = await run(read: read, spy: spy)
+        guard case .problem = result else {
+            Issue.record("Expected a problem")
+            return
+        }
+        #expect(spy.replacements.isEmpty)
+    }
+
+    @Test func withNoInstructionTheModelIsNotAsked() async {
+        let spy = EditSpy()
+        let result = await run(read: .selection(selection), instruction: "  ", spy: spy)
+        #expect(result == .problem("Didn't hear an instruction"))
+        #expect(spy.rewrites == 0)
+    }
+
+    @Test(arguments: [
+        SelectionRewriter.Outcome.unavailable("No model"), .timedOut, .empty, .unchanged, .tooLong, .failed("X"),
+    ])
+    func aRewriteThatFailsPastesNothing(outcome: SelectionRewriter.Outcome) async {
+        let spy = EditSpy()
+        let result = await run(read: .selection(selection), rewrite: outcome, spy: spy)
+        guard case .problem = result else {
+            Issue.record("Expected a problem")
+            return
+        }
+        #expect(spy.replacements.isEmpty)
+    }
+
+    @Test func aHeldPasteKeepsTheRewriteToShow() async {
+        let spy = EditSpy()
+        let result = await run(read: .selection(selection), replace: .held(.selectionChanged), spy: spy)
+        #expect(result == .held(.selectionChanged, rewritten: "Short."))
+    }
+
+    @Test func aFailedTranscriptionChangesNothing() async {
+        struct Broken: Error {}
+        let selection = selection
+        let result = await VoiceEdit(
+            readSelection: { .selection(selection) },
+            transcribe: { throw Broken() },
+            rewrite: { _, _, _ in .rewritten("x") },
+            replace: { _, _ in
+                Issue.record("Pasted")
+                return .pasted
+            }
+        ).run()
+        #expect(result == .problem("Couldn't transcribe"))
+    }
+
+    @Test func withoutAModelTheShortcutSaysWhyInsteadOfRecording() {
+        #expect(VoiceEdit.blocker(isTrusted: true, unavailable: .needsAppleIntelligence) == "Needs Apple Intelligence")
+        #expect(VoiceEdit.blocker(isTrusted: false, unavailable: nil) == "Editing needs Accessibility")
+        #expect(VoiceEdit.blocker(isTrusted: true, unavailable: nil) == nil)
+    }
+}
+
+struct AccessibilitySelectionTests {
+    @Test func selectedTextIsUsed() {
+        let reading = AccessibilitySelection.classify(role: "AXTextArea", subrole: nil, selectedText: "hi", selectedLength: 2)
+        #expect(reading == .selected("hi"))
+    }
+
+    @Test func anEmptyRangeInATextFieldMeansNothingIsSelected() {
+        let reading = AccessibilitySelection.classify(role: "AXTextArea", subrole: nil, selectedText: "", selectedLength: 0)
+        #expect(reading == .nothingSelected)
+    }
+
+    @Test(arguments: ["AXWebArea", "AXGroup", nil])
+    func anEmptyRangeElsewhereIsNotTrusted(role: String?) {
+        let reading = AccessibilitySelection.classify(role: role, subrole: nil, selectedText: "", selectedLength: 0)
+        #expect(reading == .unreadable)
+    }
+
+    @Test func aFieldThatSaysNothingIsUnreadable() {
+        let reading = AccessibilitySelection.classify(role: "AXTextArea", subrole: nil, selectedText: nil, selectedLength: nil)
+        #expect(reading == .unreadable)
+    }
+
+    @Test func passwordFieldsAreNeverRead() {
+        let reading = AccessibilitySelection.classify(role: "AXTextField", subrole: "AXSecureTextField", selectedText: "pw", selectedLength: 2)
+        #expect(reading == .secureField)
+    }
+
+    @Test func terminalsAreRecognised() {
+        #expect(AccessibilitySelection.isTerminal("com.apple.Terminal"))
+        #expect(!AccessibilitySelection.isTerminal("com.apple.TextEdit"))
+        #expect(!AccessibilitySelection.isTerminal(nil))
+    }
+}
+
+/// A `TextInserter` on a private pasteboard, with a pretend app that
+/// answers ⌘C and ⌘V.
+@MainActor
+private final class FakeApp {
+    let pasteboard = NSPasteboard.withUniqueName()
+    /// What ⌘C copies. Nil copies nothing.
+    var selection: String?
+    var front = PasteTarget(processID: 1, name: "Editor")
+    var keysDown = false
+    var copies = 0
+    var pasted: [String] = []
+    var onCopy: ((NSPasteboard) -> Void)?
+
+    static let custom = NSPasteboard.PasteboardType("com.example.custom")
+
+    lazy var inserter: TextInserter = {
+        var environment = TextInserter.Environment()
+        environment.pasteboard = pasteboard
+        environment.isTrusted = { true }
+        environment.front = { [unowned self] in front }
+        environment.field = { .editable }
+        environment.areModifiersDown = { [unowned self] in keysDown }
+        environment.modifierTimeout = .milliseconds(60)
+        environment.copyTimeout = .milliseconds(100)
+        environment.restoreDelay = .milliseconds(10)
+        environment.sendCopy = { [unowned self] in
+            copies += 1
+            if let onCopy {
+                onCopy(pasteboard)
+            } else if let selection {
+                pasteboard.clearContents()
+                pasteboard.setString(selection, forType: .string)
+            }
+        }
+        environment.sendPaste = { [unowned self] in
+            pasted.append(pasteboard.string(forType: .string) ?? "")
+        }
+        return TextInserter(environment: environment)
+    }()
+
+    /// Two items with several types, as a clipboard to put back.
+    func fillClipboard() {
+        let first = NSPasteboardItem()
+        first.setString("mine", forType: .string)
+        first.setData(Data([1, 2, 3]), forType: Self.custom)
+        let second = NSPasteboardItem()
+        second.setData(Data([4]), forType: Self.custom)
+        pasteboard.clearContents()
+        pasteboard.writeObjects([first, second])
+    }
+
+    var isClipboardRestored: Bool {
+        let items = pasteboard.pasteboardItems ?? []
+        return items.count == 2
+            && items[0].string(forType: .string) == "mine"
+            && items[0].data(forType: Self.custom) == Data([1, 2, 3])
+            && items[1].data(forType: Self.custom) == Data([4])
+    }
+}
+
+@MainActor
+struct SelectionClipboardTests {
+    @Test func copyingReadsTheSelectionAndRestoresEveryType() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        app.selection = "selected"
+        let result = await app.inserter.copySelection()
+        #expect(result == .text("selected"))
+        #expect(app.isClipboardRestored)
+    }
+
+    @Test func nothingCopiedMeansNothingSelected() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        let before = app.pasteboard.changeCount
+        let result = await app.inserter.copySelection()
+        #expect(result == .nothing)
+        #expect(app.pasteboard.changeCount == before)
+        #expect(app.isClipboardRestored)
+    }
+
+    @Test func aCopyWithNoTextIsNothingAndTheClipboardComesBack() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        app.onCopy = { pasteboard in
+            pasteboard.clearContents()
+            pasteboard.setData(Data([9]), forType: .png)
+        }
+        let result = await app.inserter.copySelection()
+        #expect(result == .nothing)
+        #expect(app.isClipboardRestored)
+    }
+
+    @Test func anEditorCopyingTheWholeLineCountsAsNoSelection() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        app.onCopy = { pasteboard in
+            pasteboard.clearContents()
+            pasteboard.setString("a whole line\n", forType: .string)
+            pasteboard.setData(
+                #"{"version":1,"isFromEmptySelection":true}"#.data(using: .utf16LittleEndian)!,
+                forType: NSPasteboard.PasteboardType("org.chromium.web-custom-data")
+            )
+        }
+        let result = await app.inserter.copySelection()
+        #expect(result == .nothing)
+        #expect(app.isClipboardRestored)
+    }
+
+    @Test func heldKeysSendNoCopy() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        app.selection = "selected"
+        app.keysDown = true
+        let result = await app.inserter.copySelection()
+        #expect(result == .keysHeld)
+        #expect(app.copies == 0)
+        #expect(app.isClipboardRestored)
+    }
+
+    private let target = PasteTarget(processID: 1, name: "Editor")
+
+    @Test func replacingPastesAndRestoresTheClipboard() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        let outcome = await app.inserter.replaceSelection(with: "new", into: target) { _ in true }
+        #expect(outcome == .pasted)
+        #expect(app.pasted == ["new"])
+        #expect(app.isClipboardRestored)
+    }
+
+    @Test func aChangedSelectionIsNotPastedOver() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        app.selection = "something else"
+        let outcome = await app.inserter.replaceSelection(with: "new", into: target) { copy in
+            await copy() == .text("old")
+        }
+        #expect(outcome == .held(.selectionChanged))
+        #expect(app.pasted.isEmpty)
+        #expect(app.isClipboardRestored)
+    }
+
+    @Test func aChangedAppIsNotPastedInto() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        app.front = PasteTarget(processID: 2, name: "Mail")
+        let outcome = await app.inserter.replaceSelection(with: "new", into: target) { _ in true }
+        #expect(outcome == .held(.appChanged(from: "Editor", to: "Mail")))
+        #expect(app.pasted.isEmpty)
+        #expect(app.isClipboardRestored)
+    }
+
+    @Test func anAppChangedDuringTheCheckIsNotPastedInto() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        let outcome = await app.inserter.replaceSelection(with: "new", into: target) { _ in
+            app.front = PasteTarget(processID: 2, name: "Mail")
+            return true
+        }
+        #expect(outcome == .held(.appChanged(from: "Editor", to: "Mail")))
+        #expect(app.pasted.isEmpty)
+    }
+
+    @Test func heldKeysPasteNothing() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        app.keysDown = true
+        let outcome = await app.inserter.replaceSelection(with: "new", into: target) { _ in true }
+        #expect(outcome == .held(.keysHeld))
+        #expect(app.pasted.isEmpty)
+        #expect(app.isClipboardRestored)
+    }
+}
+
+struct EditShortcutTests {
+    @Test func isOffByDefault() {
+        let defaults = UserDefaults(suiteName: "edit-\(UUID().uuidString)")!
+        #expect(!Preferences(defaults: defaults).isVoiceEditEnabled)
+        #expect(ShortcutStore.editSelection(defaults: defaults).load() == .controlOptionE)
+    }
+
+    @Test func cannotShareKeysWithAnotherShortcut() {
+        func allowed(_ shortcut: Shortcut, dictation: Shortcut = .fn) -> Bool {
+            shortcut.canEditSelection(besides: dictation, savingNotes: .controlOptionS, pasting: .controlOptionV)
+        }
+        #expect(allowed(.controlOptionE))
+        #expect(!allowed(.controlOptionS))
+        #expect(!allowed(.controlOptionV))
+        #expect(!allowed(.controlOptionSpace))
+        #expect(!allowed(.controlOptionE, dictation: .controlOptionE))
+        #expect(!allowed(.fn))
+    }
+
+    @Test func startsWhenNoDictationIsGoingOn() {
+        #expect(EditPress.decide(dictation: .idle, isModifierHeld: false) == .start)
+    }
+
+    @Test func takesOverAHoldOfAModifierThatIsPartOfItsKeys() {
+        let held = DictationGesture.State.held(since: .now)
+        #expect(EditPress.decide(dictation: held, isModifierHeld: true) == .discardDictationThenStart)
+        #expect(EditPress.decide(dictation: held, isModifierHeld: false) == .ignore)
+    }
+
+    @Test(arguments: [false, true])
+    func isIgnoredDuringHandsFree(isModifierHeld: Bool) {
+        #expect(EditPress.decide(dictation: .handsFree(keyDown: false), isModifierHeld: isModifierHeld) == .ignore)
+    }
+}
+
+struct RewritingPillTests {
+    @Test func showsWhileTheSelectionIsRewritten() {
+        let state = PillState.current(isListening: false, pendingTranscriptions: 0, result: .done, isRewriting: true)
+        #expect(state == .rewriting)
+        #expect(state?.text == "Rewriting")
+    }
+
+    @Test func listeningWins() {
+        let state = PillState.current(isListening: true, pendingTranscriptions: 0, result: nil, isRewriting: true)
+        #expect(state == .listening)
+    }
+}

@@ -9,6 +9,8 @@ enum PillState: Equatable {
     case handsFree(HandsFreeStatus)
     /// At least one dictation is still being turned into text.
     case transcribing
+    /// Selected text is being rewritten.
+    case rewriting
     /// The last dictation reached the cursor (Command-V was sent).
     case done
     /// A hands-free dictation was pasted into another app than the one in
@@ -27,12 +29,14 @@ enum PillState: Equatable {
         isListening: Bool,
         pendingTranscriptions: Int,
         result: PillResult?,
-        handsFree: HandsFreeStatus? = nil
+        handsFree: HandsFreeStatus? = nil,
+        isRewriting: Bool = false
     ) -> PillState? {
         if isListening {
             return handsFree.map { .handsFree($0) } ?? .listening
         }
         if pendingTranscriptions > 0 { return .transcribing }
+        if isRewriting { return .rewriting }
         switch result {
         case .done: return .done
         case .pastedInto(let app): return .pastedInto(app)
@@ -46,7 +50,7 @@ enum PillState: Equatable {
     var showsVoiceLevel: Bool {
         switch self {
         case .listening, .handsFree: return true
-        case .transcribing, .done, .pastedInto, .productivity, .problem: return false
+        case .transcribing, .rewriting, .done, .pastedInto, .productivity, .problem: return false
         }
     }
 
@@ -56,6 +60,7 @@ enum PillState: Equatable {
         case .listening: return nil
         case .handsFree(let status): return status.text
         case .transcribing: return "Transcribing"
+        case .rewriting: return "Rewriting"
         case .done: return "Pasted"
         case .pastedInto(let app): return "Pasted in \(app)"
         case .productivity(let message): return message

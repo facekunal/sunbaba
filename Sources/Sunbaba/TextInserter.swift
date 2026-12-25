@@ -29,6 +29,41 @@ final class TextInserter {
     /// See nspasteboard.org.
     private static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
 
+    /// What the selection methods touch outside this class, so tests can
+    /// stand in for the clipboard, the keyboard and the app in front.
+    @MainActor
+    struct Environment {
+        var pasteboard = NSPasteboard.general
+        var isTrusted: () -> Bool = { AXIsProcessTrusted() }
+        var front: () -> PasteTarget? = { PasteTarget(NSWorkspace.shared.frontmostApplication) }
+        var field: () -> FocusedField = { FocusedFieldReader.read(of: NSWorkspace.shared.frontmostApplication) }
+        var areModifiersDown: () -> Bool = {
+            !NSEvent.modifierFlags.isDisjoint(with: [.control, .option, .shift, .command, .function])
+        }
+        var sendCopy: () -> Void = { TextInserter.sendCommand(kVK_ANSI_C) }
+        var sendPaste: () -> Void = { TextInserter.sendCommand(kVK_ANSI_V) }
+        /// How long to wait for the shortcut's keys to come up.
+        var modifierTimeout: Duration = .seconds(2)
+        /// How long the app gets to answer ⌘C.
+        var copyTimeout: Duration = .seconds(1)
+        var restoreDelay: Duration = TextInserter.restoreDelay
+    }
+
+    enum CopyResult: Equatable {
+        case text(String)
+        /// Nothing, or nothing with text in it, was copied.
+        case nothing
+        /// The keys stayed down, so ⌘C wasn't sent.
+        case keysHeld
+    }
+
+    enum ReplaceOutcome: Equatable {
+        case pasted
+        case held(PasteHold)
+        case notTrusted
+    }
+
+    private let environment: Environment
     private var hasAskedForAccessibility = false
     /// An insert still holds the clipboard.
     private(set) var isBusy = false
@@ -71,7 +106,7 @@ final class TextInserter {
         pasteboard.setData(Data(), forType: Self.transientType)
         let ourChangeCount = pasteboard.changeCount
 
-        Self.sendCommandV()
+        Self.sendCommand(kVK_ANSI_V)
         let sentAt = ContinuousClock.now
         onSent?()
 
@@ -82,6 +117,109 @@ final class TextInserter {
             Self.restore(saved, to: pasteboard)
         }
         return .pasted(sentAt: sentAt)
+    }
+
+    init(environment: Environment? = nil) {
+        self.environment = environment ?? Environment()
+    }
+
+    // MARK: - Selection
+
+    /// Copies the selected text with ⌘C and puts the clipboard back.
+    func copySelection() async -> CopyResult {
+        await takeTurn()
+        defer { isBusy = false }
+        return await copyInTurn()
+    }
+
+    /// Pastes `text` over the selection, if `target` is still in front and
+    /// `isStillSelected` agrees. It is asked within this method's turn,
+    /// right before the clipboard is written, with a way to copy again.
+    func replaceSelection(
+        with text: String,
+        into target: PasteTarget?,
+        isStillSelected: (_ copy: () async -> CopyResult) async -> Bool
+    ) async -> ReplaceOutcome {
+        await takeTurn()
+        defer { isBusy = false }
+
+        guard environment.isTrusted() else { return .notTrusted }
+        func holdReason() -> PasteHold? {
+            PasteHold.reason(target: target, front: environment.front(), field: environment.field)
+        }
+        if let reason = holdReason() { return .held(reason) }
+        guard await waitForModifiers() else { return .held(.keysHeld) }
+        guard await isStillSelected({ await self.copyInTurn() }) else { return .held(.selectionChanged) }
+        // Both can have changed while the selection was checked.
+        if let reason = holdReason() { return .held(reason) }
+        guard !environment.areModifiersDown() else { return .held(.keysHeld) }
+
+        let pasteboard = environment.pasteboard
+        let saved = Self.snapshot(of: pasteboard)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        pasteboard.setData(Data(), forType: Self.transientType)
+        let ourChangeCount = pasteboard.changeCount
+        environment.sendPaste()
+        try? await Task.sleep(for: environment.restoreDelay)
+        if pasteboard.changeCount == ourChangeCount {
+            Self.restore(saved, to: pasteboard)
+        }
+        return .pasted
+    }
+
+    private func takeTurn() async {
+        while isBusy {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        isBusy = true
+    }
+
+    /// False if the keys are still down after the time allowed. A ⌘C or ⌘V
+    /// sent then could reach the app as another shortcut.
+    private func waitForModifiers() async -> Bool {
+        let deadline = ContinuousClock.now + environment.modifierTimeout
+        while environment.areModifiersDown() {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
+    private func copyInTurn() async -> CopyResult {
+        guard await waitForModifiers() else { return .keysHeld }
+        let pasteboard = environment.pasteboard
+        let saved = Self.snapshot(of: pasteboard)
+        let before = pasteboard.changeCount
+        var seen = before
+        // Put back on every way out, unless someone else has copied since.
+        defer {
+            if seen != before, pasteboard.changeCount == seen {
+                Self.restore(saved, to: pasteboard)
+            }
+        }
+        environment.sendCopy()
+        // Apps can empty the clipboard first and write a moment later.
+        let deadline = ContinuousClock.now + environment.copyTimeout
+        repeat {
+            seen = pasteboard.changeCount
+            if seen != before, let text = pasteboard.string(forType: .string), !text.isEmpty {
+                return Self.isWholeLineCopy(pasteboard) ? .nothing : .text(text)
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        } while ContinuousClock.now < deadline
+        seen = pasteboard.changeCount
+        return .nothing
+    }
+
+    /// VS Code and editors like it copy the whole line when nothing is
+    /// selected, and say so in their own clipboard data.
+    private static func isWholeLineCopy(_ pasteboard: NSPasteboard) -> Bool {
+        let type = NSPasteboard.PasteboardType("org.chromium.web-custom-data")
+        guard let data = pasteboard.data(forType: type),
+              let marker = "\"isFromEmptySelection\":true".data(using: .utf16LittleEndian)
+        else { return false }
+        return data.range(of: marker) != nil
     }
 
     /// Shows macOS's own prompt to allow Accessibility, once per launch.
@@ -125,11 +263,11 @@ final class TextInserter {
 
     // MARK: - Keystroke
 
-    private static func sendCommandV() {
+    private static func sendCommand(_ key: Int) {
         let source = CGEventSource(stateID: .combinedSessionState)
-        let vKey = CGKeyCode(kVK_ANSI_V)
-        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKey, keyDown: true)
-        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKey, keyDown: false)
+        let code = CGKeyCode(key)
+        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
+        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
         // Set Command alone, so modifiers still held from the dictation
         // shortcut don't turn this into a different shortcut.
         keyDown?.flags = .maskCommand

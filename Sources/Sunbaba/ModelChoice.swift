@@ -198,6 +198,7 @@ struct Preferences {
     static let savesEveryNoteKey = "notes.saveEveryDictation"
     static let productivityCommandsKey = "dictation.productivityCommands"
     static let setupGuideKey = "setupGuide.state"
+    static let voiceEditKey = "editing.voiceEdit"
 
     var defaults: UserDefaults = .standard
 
@@ -236,6 +237,12 @@ struct Preferences {
     var areProductivityCommandsEnabled: Bool {
         get { defaults.object(forKey: Self.productivityCommandsKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.productivityCommandsKey) }
+    }
+
+    /// The shortcut that rewrites selected text. Off unless turned on.
+    var isVoiceEditEnabled: Bool {
+        get { defaults.bool(forKey: Self.voiceEditKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.voiceEditKey) }
     }
 
     /// The on-screen pill. On unless turned off.

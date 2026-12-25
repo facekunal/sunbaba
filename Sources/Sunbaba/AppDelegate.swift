@@ -8,6 +8,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let transcriber = Transcriber()
     private let corrector = SelfCorrector()
     private let textInserter = TextInserter()
+    private let rewriter = SelectionRewriter()
+    /// The edit shortcut is down and the microphone is its own.
+    private var isRecordingEdit = false
+    /// An edit is between its release and its result.
+    private var isEditing = false
+    /// The app the current edit is for.
+    private var editTarget: PasteTarget?
+    /// What the last edit replaced, so it can be copied back. Only in memory.
+    private var textBeforeLastEdit: String?
     private let pill = PillController()
     private let preferences = Preferences()
     private let appOverrides = AppOverrideStore()
@@ -98,6 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.onStart = { [weak self] in self?.startDictation() }
         shortcuts.onStop = { [weak self] in self?.stopDictation() }
         shortcuts.onDiscard = { [weak self] in self?.discardDictation() }
+        shortcuts.onEditStart = { [weak self] in self?.startEdit() }
+        shortcuts.onEditStop = { [weak self] in self?.stopEdit() }
+        shortcuts.onEditCancel = { [weak self] in self?.cancelEdit() }
+        shortcuts.isEditEnabled = preferences.isVoiceEditEnabled
+        menuBar.onCopyOriginal = { [weak self] in self?.copyTextBeforeLastEdit() }
         shortcuts.onHandsFreeChange = { [weak self] in self?.handsFreeChanged() }
         shortcuts.onChange = { [weak self] in self?.shortcutChanged() }
 
@@ -238,6 +252,120 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Log.hotKey.info("Recording discarded")
         _ = audioCapture.stop()
         updateIndicator()
+    }
+
+    // MARK: - Editing by voice
+
+    private func startEdit() {
+        guard !audioCapture.isCapturing else { return }
+        guard !isEditing else {
+            pill.show(.problem(.productivityFailed("Still rewriting. Try again.")))
+            return
+        }
+        if let blocker = VoiceEdit.blocker(isTrusted: AXIsProcessTrusted(), unavailable: EditUnavailable.current) {
+            pill.show(.problem(.productivityFailed(blocker)))
+            return
+        }
+        Log.editing.info("Edit shortcut pressed")
+        editTarget = PasteTarget(NSWorkspace.shared.frontmostApplication)
+        isRecordingEdit = true
+        Task { @MainActor in
+            do {
+                try await self.audioCapture.start()
+            } catch AudioCapture.CaptureError.microphoneAccessDenied {
+                self.isRecordingEdit = false
+                self.pill.show(.problem(.microphoneOff))
+            } catch {
+                Log.audio.error("Couldn't start microphone capture: \(String(describing: error), privacy: .public)")
+                self.isRecordingEdit = false
+                self.pill.show(.problem(.microphoneFailed))
+            }
+            self.updateIndicator()
+        }
+    }
+
+    private func cancelEdit() {
+        guard isRecordingEdit else { return }
+        isRecordingEdit = false
+        _ = audioCapture.stop()
+        updateIndicator()
+    }
+
+    private func stopEdit() {
+        guard isRecordingEdit else { return }
+        isRecordingEdit = false
+        guard let audio = audioCapture.stop() else {
+            updateIndicator()
+            return
+        }
+        let released = ContinuousClock.now
+        let target = editTarget
+        let effective = currentSettings
+        isEditing = true
+        updateIndicator()
+        Task { @MainActor in
+            let result = await self.voiceEdit(audio, target: target, effective: effective).run()
+            self.isEditing = false
+            self.updateIndicator()
+            self.finishEdit(result)
+            // Only the time is logged, never the text.
+            let elapsed = DictationTimings.milliseconds(ContinuousClock.now - released)
+            Log.latency.info("Edit finished \(elapsed, privacy: .public) ms after release")
+        }
+    }
+
+    /// The edit's steps. Nothing here reaches History, the paste-last
+    /// shortcut or the usage statistics, and only lengths are logged.
+    private func voiceEdit(_ audio: CapturedAudio, target: PasteTarget?, effective: DictationSettings) -> VoiceEdit {
+        VoiceEdit(
+            readSelection: { [textInserter] in
+                await textInserter.readSelection(of: NSWorkspace.shared.frontmostApplication, target: target)
+            },
+            transcribe: { [self] in
+                await prepareModel(for: effective.speed)
+                await transcriber.setPromptWords(effective.givesWhisperHints && !isDictionaryLocked ? dictionary.enabledWords : [])
+                return try await transcriber.transcribe(audio, languages: effective.languages)
+            },
+            rewrite: { [rewriter] text, instruction, language in
+                Log.editing.info("Rewriting \(text.count, privacy: .public) characters with an instruction of \(instruction.count, privacy: .public)")
+                let started = ContinuousClock.now
+                let outcome = await rewriter.rewrite(text, instruction: instruction, language: language)
+                let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
+                Log.latency.info("Rewrite took \(elapsed, privacy: .public) ms")
+                // Only the kind of error, never the text.
+                if case .failed(let kind) = outcome {
+                    Log.editing.error("The model failed: \(kind, privacy: .public)")
+                }
+                return outcome
+            },
+            replace: { [textInserter] selection, text in
+                Log.editing.info("Replacing with \(text.count, privacy: .public) characters")
+                return await textInserter.replace(selection, with: text, in: target)
+            }
+        )
+    }
+
+    private func finishEdit(_ result: VoiceEdit.Result) {
+        switch result {
+        case .replaced(let original):
+            textBeforeLastEdit = original
+            menuBar?.showCopyOriginal()
+            pill.show(.productivity("Replaced"))
+        case .held(let reason, let rewritten):
+            Log.editing.info("Held back a rewrite of \(rewritten.count, privacy: .public) characters")
+            recovery.show(rewritten, reason: reason, pasteShortcut: nil) {}
+        case .problem(let message):
+            // The messages are fixed words, never the user's.
+            Log.editing.info("Not edited: \(message, privacy: .public)")
+            pill.show(.problem(.productivityFailed(message)))
+        }
+    }
+
+    private func copyTextBeforeLastEdit() {
+        guard let textBeforeLastEdit else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(textBeforeLastEdit, forType: .string)
     }
 
     // MARK: - Hands-free
@@ -585,6 +713,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return copiedAt
         case .held(let reason):
             // Neither the text nor the app names are logged.
+            // The reasons only an edit has never reach here.
             Log.transcription.info("Held back \(text.count, privacy: .public) characters: \(reason == .noTextField ? "no text field" : "app changed", privacy: .public)")
             if let number { finishDictation(number) }
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -910,6 +1039,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.pasteShortcut = shortcuts.pasteShortcut.displayName
         settings.isDefaultPasteShortcut = shortcuts.pasteShortcut.hasSameKeys(as: .controlOptionV)
         settings.pasteShortcutNote = shortcuts.pasteFailure
+        settings.editShortcut = shortcuts.editShortcut.displayName
+        settings.isDefaultEditShortcut = shortcuts.editShortcut.hasSameKeys(as: .controlOptionE)
+        settings.editShortcutNote = shortcuts.editFailure
         if let plan = shortcuts.plan {
             settings.activeShortcut = plan.active.displayName
             settings.shortcutNote = plan.active == plan.configured
@@ -942,6 +1074,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .dictation: result = shortcuts.change(to: shortcut)
             case .note: result = shortcuts.changeNoteShortcut(to: shortcut)
             case .paste: result = shortcuts.changePasteShortcut(to: shortcut)
+            case .edit: result = shortcuts.changeEditShortcut(to: shortcut)
             }
             switch result {
             case .applied: settings.recorder = .idle
@@ -987,6 +1120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onBecomeKey = { [weak self] in
             self?.refreshPermissions()
             self?.settings.correctionsNote = SelfCorrector.unavailableReason
+            self?.settings.editUnavailableReason = EditUnavailable.current?.explanation
             self?.refreshUsage()
         }
         settings.onResetUsage = { [weak self] in self?.resetUsage() }
@@ -1043,6 +1177,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings.onResetPasteShortcut = { [weak self] in
             self?.resetShortcut(.paste, to: .controlOptionV) { $0.changePasteShortcut(to: $1) }
+        }
+        settings.isVoiceEditEnabled = preferences.isVoiceEditEnabled
+        settings.editUnavailableReason = EditUnavailable.current?.explanation
+        settings.onSetVoiceEditEnabled = { [weak self] enabled in
+            guard let self else { return }
+            self.cancelRecordingShortcut()
+            self.preferences.isVoiceEditEnabled = enabled
+            self.settings.isVoiceEditEnabled = enabled
+            self.shortcuts.isEditEnabled = enabled
+            self.shortcutChanged()
+        }
+        settings.onResetEditShortcut = { [weak self] in
+            self?.resetShortcut(.edit, to: .controlOptionE) { $0.changeEditShortcut(to: $1) }
         }
         settings.isHistoryEnabled = preferences.isHistoryEnabled
         settings.onSetHistoryEnabled = { [weak self] enabled in
@@ -1183,7 +1330,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pill.update(
             isListening: audioCapture.isCapturing,
             pendingTranscriptions: dictationsInFlight.count,
-            handsFree: handsFreeStatus
+            handsFree: handsFreeStatus,
+            isRewriting: isEditing
         )
         let health = AppHealth(
             microphoneMissing: missingPermissions.contains(.microphone),

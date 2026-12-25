@@ -54,6 +54,7 @@ The try-it box works before Accessibility is allowed; pasting into other apps ne
 - **Top line:** whether Sunbaba is ready to dictate, and the shortcut to hold.
 - **Shortcut (hold to talk):** click it and press the new shortcut. It can be `fn`, a right-hand modifier on its own (Right ⌘, ⌥, ⌃ or ⇧), or a key with ⌘ or ⌃. A plain key is refused, and a shortcut another app already has leaves the old one working. Esc cancels, and Reset goes back to `fn`. macOS doesn't report every clash with its own shortcuts. A new shortcut works at once and is kept after a relaunch.
 - **Hands-free:** on by default. Double-tap the shortcut to talk without holding it. See [Hands-free](#hands-free).
+- **Edit selected text by voice:** off by default. See [Editing by voice](#editing-by-voice).
 - **Speed:** Faster, Auto or More accurate. This switches the speech model. Auto is the model WhisperKit recommends for this Mac; Faster and More accurate are picked from the multilingual models WhisperKit lists as supported on it. A model that isn't downloaded yet shows its size first and asks. Dictation keeps working with the current model while the new one downloads and loads; if that fails, the current model stays and **Try Again** retries. Each downloaded model is remembered, so switching back works with Wi-Fi off.
 - **Languages:** Auto, or the languages you dictate in. See [Languages](#languages).
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
@@ -100,6 +101,17 @@ For long dictation, double-tap the shortcut (for example `fn` `fn`) and talk wit
 While it's on, the pill shows the bars, "Tap fn to stop" and the time so far. A dictation can be up to 10 minutes long: from 9 minutes the pill shows when it will stop, and at 10 minutes it stops and pastes what was said. The text goes where the cursor is when it stops, and the pill names the app if that isn't the one that was in front at the start. While hands-free is on, Esc goes only to Sunbaba. As with holding, the audio stays in memory, the microphone is released when it stops, and logs record lengths and timings only.
 
 A tap is shorter than 0.3 seconds, and a double-tap is a second press within 0.4 seconds of the first tap. If pressing the shortcut twice also starts macOS Dictation, change Dictation's shortcut in System Settings > Keyboard. Hands-free can be turned off in the window; every release then pastes, as before.
+
+### Editing by voice
+
+Turn **Edit selected text by voice** on in the window. Then select some text in any app, hold **⌃⌥E**, say what to change ("make it shorter", "fix the grammar", "make this more formal") and let go. The selection is replaced with the rewrite, and one ⌘Z in the app undoes it. The shortcut can be changed to another key with ⌘ or ⌃.
+
+- It uses Apple's on-device model, so it needs macOS 26 or later with Apple Intelligence on and a build made with Xcode 26 or its command line tools. Otherwise the window says why.
+- The selection is read through Accessibility. Where an app doesn't offer that, Sunbaba copies it with ⌘C and puts your clipboard back. A clipboard manager may record that copy.
+- With nothing selected, nothing is changed. Password fields and terminals are left alone, and so is a selection over 4,000 characters. The model gets 15 seconds.
+- If you switch apps or change the selection while it works, nothing is pasted; the rewrite is shown in a popup with **Copy**.
+- The rewrite is pasted as plain text, so formatting in the selection is lost.
+- **Copy Text Before Last Edit** in the menu brings back what the last edit replaced. It is kept in memory only, until the next edit or quitting. Edits don't go into History or the usage statistics.
 
 ### The on-screen pill
 
