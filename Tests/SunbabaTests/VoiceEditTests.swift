@@ -313,6 +313,8 @@ private final class FakeApp {
     var selection: String?
     var front = PasteTarget(processID: 1, name: "Editor")
     var keysDown = false
+    /// The app with keyboard focus. A panel can have it without being in front.
+    var focused: () -> pid_t? = { 1 }
     var targetKind = AccessibilitySelection.Target.editable
     var copies = 0
     var pasted: [String] = []
@@ -326,6 +328,7 @@ private final class FakeApp {
         environment.isTrusted = { true }
         environment.front = { [unowned self] in front }
         environment.field = { .editable }
+        environment.focusedProcess = { [unowned self] in focused() }
         environment.targetKind = { [unowned self] _ in targetKind }
         environment.areModifiersDown = { [unowned self] in keysDown }
         environment.modifierTimeout = .milliseconds(60)
@@ -500,6 +503,31 @@ struct SelectionClipboardTests {
         let outcome = await app.inserter.replaceSelection(of: "old", with: "new", into: target) { _ in true }
         #expect(outcome == .held(.terminal))
         #expect(app.pasted.isEmpty)
+    }
+
+    @Test(arguments: [pid_t(2), nil])
+    func nothingIsPastedWhenTheKeyboardIsElsewhereOrUnknown(focused: pid_t?) async {
+        let app = FakeApp()
+        app.fillClipboard()
+        app.focused = { focused }
+        let outcome = await app.inserter.replaceSelection(of: "old", with: "new", into: target) { _ in
+            Issue.record("⌘C would have gone to the other app")
+            return true
+        }
+        #expect(outcome == .held(.focusElsewhere))
+        #expect(app.pasted.isEmpty)
+        #expect(app.isClipboardRestored)
+    }
+
+    @Test func focusTakenJustBeforeThePasteStopsItAndRestoresTheClipboard() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        // A panel takes the keyboard once our text is on the clipboard.
+        app.focused = { [unowned app] in app.pasteboard.string(forType: .string) == "new" ? 2 : 1 }
+        let outcome = await app.inserter.replaceSelection(of: "old", with: "new", into: target) { _ in true }
+        #expect(outcome == .held(.focusElsewhere))
+        #expect(app.pasted.isEmpty)
+        #expect(app.isClipboardRestored)
     }
 
     @Test func heldKeysPasteNothing() async {

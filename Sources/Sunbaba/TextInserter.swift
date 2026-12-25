@@ -37,6 +37,8 @@ final class TextInserter {
         var isTrusted: () -> Bool = { AXIsProcessTrusted() }
         var front: () -> PasteTarget? = { PasteTarget(NSWorkspace.shared.frontmostApplication) }
         var field: () -> FocusedField = { FocusedFieldReader.read(of: NSWorkspace.shared.frontmostApplication) }
+        /// The app that keystrokes go to.
+        var focusedProcess: () -> pid_t? = { FocusedFieldReader.focusedProcess() }
         /// What the focused element is, given the text to be replaced.
         var targetKind: (String) -> AccessibilitySelection.Target = {
             AccessibilitySelection.target(of: NSWorkspace.shared.frontmostApplication, expected: $0)
@@ -152,8 +154,15 @@ final class TextInserter {
         defer { isBusy = false }
 
         guard environment.isTrusted() else { return .notTrusted }
+        func isFocusElsewhere() -> Bool {
+            // A launcher or drop-down terminal can take the keyboard
+            // without coming to the front, so ⌘V would go to it.
+            guard let focused = environment.focusedProcess() else { return true }
+            return focused != (target ?? environment.front())?.processID
+        }
         func holdReason() -> PasteHold? {
             PasteHold.reason(target: target, front: environment.front(), field: environment.field)
+                ?? (isFocusElsewhere() ? .focusElsewhere : nil)
         }
         if let reason = holdReason() { return .held(reason) }
         guard await waitForModifiers() else { return .held(.keysHeld) }
@@ -174,6 +183,11 @@ final class TextInserter {
         pasteboard.setString(text, forType: .string)
         pasteboard.setData(Data(), forType: Self.transientType)
         let ourChangeCount = pasteboard.changeCount
+        // Asked again with nothing left to do but send ⌘V.
+        guard !isFocusElsewhere() else {
+            Self.restore(saved, to: pasteboard)
+            return .held(.focusElsewhere)
+        }
         environment.sendPaste()
         try? await Task.sleep(for: environment.restoreDelay)
         if pasteboard.changeCount == ourChangeCount {

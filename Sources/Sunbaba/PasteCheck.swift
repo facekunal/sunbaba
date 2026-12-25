@@ -51,6 +51,8 @@ enum PasteHold: Equatable {
     case terminal
     /// The rewrite has line breaks, and the field may not be a text field.
     case unconfirmedField
+    /// Another app has the keyboard, or it can't be told which does.
+    case focusElsewhere
 
     /// Nil pastes. A missing target or front app pastes too.
     static func reason(target: PasteTarget?, front: PasteTarget?, field: () -> FocusedField) -> PasteHold? {
@@ -67,6 +69,7 @@ enum PasteHold: Equatable {
         case .keysHeld: return "Not pasted: keys were held down"
         case .terminal: return "Not pasted: this looks like a terminal"
         case .unconfirmedField: return "Not pasted: couldn't confirm the text field"
+        case .focusElsewhere: return "Not pasted: couldn't confirm where typing goes"
         case .appChanged(let from, let to): return "Not pasted: you switched from \(from) to \(to)"
         }
     }
@@ -76,6 +79,16 @@ enum PasteHold: Equatable {
 /// it can be set are read, never its contents.
 enum FocusedFieldReader {
     private static let timeout: Float = 0.25
+
+    /// The app with keyboard focus, which a panel can have without being
+    /// the front app. Nil if it can't be read.
+    static func focusedProcess() -> pid_t? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, timeout)
+        guard let app = element(system, kAXFocusedApplicationAttribute) else { return nil }
+        var pid: pid_t = 0
+        return AXUIElementGetPid(app, &pid) == .success ? pid : nil
+    }
 
     static func read(of app: NSRunningApplication?) -> FocusedField {
         guard let app else { return .unknown }
