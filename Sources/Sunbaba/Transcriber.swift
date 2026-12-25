@@ -179,6 +179,16 @@ actor Transcriber {
         try await transcribeMeasured(audio, boostQuietSpeech: Self.boostsQuietSpeech(in: defaults), languages: languages).transcript
     }
 
+    /// Transcribes with the loaded model, but only if it's `variant`; nil if
+    /// it isn't. Takes its own prompt words, so it leaves the ones set for
+    /// dictation alone.
+    func transcribe(_ audio: CapturedAudio, ifLoaded variant: String, languages: [String]?, promptWords: [String]) async throws -> Transcript? {
+        guard variant == loadedVariant, whisperKit != nil else { return nil }
+        return try await transcribeMeasured(
+            audio, boostQuietSpeech: Self.boostsQuietSpeech(in: defaults), languages: languages, promptWords: promptWords
+        ).transcript
+    }
+
     /// The languages pinned in the window, read from `defaults` for each
     /// dictation, so a change counts from the next one. The audio eval
     /// passes the app's defaults, so it uses them too.
@@ -195,7 +205,7 @@ actor Transcriber {
 
     /// Transcribes like `transcribe`, timing the steps. `boostQuietSpeech`
     /// turns very quiet speech up first.
-    func transcribeMeasured(_ audio: CapturedAudio, boostQuietSpeech: Bool, languages: [String]? = nil) async throws -> Measured {
+    func transcribeMeasured(_ audio: CapturedAudio, boostQuietSpeech: Bool, languages: [String]? = nil, promptWords: [String]? = nil) async throws -> Measured {
         guard audio.duration >= Self.minimumDuration else { return .empty }
         let whisperKit: WhisperKit
         if let current = self.whisperKit {
@@ -232,7 +242,7 @@ actor Transcriber {
             withoutTimestamps: true,
             chunkingStrategy: .vad // only matters for clips over 30 seconds
         )
-        if let tokens = promptTokens(for: whisperKit) {
+        if let tokens = promptTokens(for: whisperKit, words: promptWords ?? self.promptWords) {
             options.promptTokens = tokens
             // Only the count is logged, never the words.
             Log.transcription.info("Prompted Whisper with \(tokens.count, privacy: .public) tokens of dictionary words")
@@ -310,7 +320,7 @@ actor Transcriber {
 
     /// The dictionary words as prompt tokens for `whisperKit`'s tokenizer,
     /// or nil for no prompt.
-    private func promptTokens(for whisperKit: WhisperKit) -> [Int]? {
+    private func promptTokens(for whisperKit: WhisperKit, words promptWords: [String]) -> [Int]? {
         guard !promptWords.isEmpty, let tokenizer = whisperKit.tokenizer else { return nil }
         let model = ObjectIdentifier(whisperKit)
         if let cached = cachedPrompt, cached.model == model, cached.words == promptWords {

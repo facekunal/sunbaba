@@ -43,6 +43,8 @@ struct PasteTarget: Equatable {
 enum PasteHold: Equatable {
     case appChanged(from: String, to: String)
     case noTextField
+    /// A redone dictation that can't safely replace what was pasted.
+    case redone
 
     /// Nil pastes. A missing target or front app pastes too.
     static func reason(target: PasteTarget?, front: PasteTarget?, field: () -> FocusedField) -> PasteHold? {
@@ -56,12 +58,14 @@ enum PasteHold: Equatable {
         switch self {
         case .noTextField: return "No text field to paste into"
         case .appChanged(let from, let to): return "Not pasted: you switched from \(from) to \(to)"
+        case .redone: return "Redone with the More accurate model"
         }
     }
 }
 
 /// Reads the focused element through Accessibility. Only its role and whether
-/// it can be set are read, never its contents.
+/// it can be set are read here, never its contents. (A redo does read them,
+/// in `PasteAnchor`.)
 enum FocusedFieldReader {
     private static let timeout: Float = 0.25
 

@@ -39,8 +39,10 @@ final class TextInserter {
     ///
     /// Inserts take turns, so one can't save another's temporary text as the
     /// clipboard to put back. `target` is the app the text is meant for; nil
-    /// pastes into whatever is in front.
-    func insert(_ text: String, into target: PasteTarget? = nil, onSent: (() -> Void)? = nil) async -> Outcome {
+    /// pastes into whatever is in front. `beforePaste` runs after every
+    /// other check, right before the clipboard is touched; false holds the
+    /// text back.
+    func insert(_ text: String, into target: PasteTarget? = nil, beforePaste: (() -> Bool)? = nil, onSent: (() -> Void)? = nil) async -> Outcome {
         while isBusy {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -62,6 +64,9 @@ final class TextInserter {
             FocusedFieldReader.read(of: front)
         }) {
             return .held(reason)
+        }
+        if let beforePaste, !beforePaste() {
+            return .held(.redone)
         }
 
         let saved = Self.snapshot(of: pasteboard)

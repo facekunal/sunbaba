@@ -201,6 +201,9 @@ private struct HistoryDetail: View {
                 Divider()
                 HStack(spacing: 12) {
                     Button("Copy") { model.copy(dictation) }
+                    if model.canRedo(dictation) {
+                        Button("Redo with More accurate") { model.onRedo?() }
+                    }
                     if dictation.wasCleaned {
                         Toggle("Show what was said", isOn: $showsRawTranscript)
                             .toggleStyle(.checkbox)
