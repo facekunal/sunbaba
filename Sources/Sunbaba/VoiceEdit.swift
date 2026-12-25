@@ -21,8 +21,10 @@ struct VoiceEdit {
 
     /// Why the shortcut can't be used at all, checked before the microphone
     /// opens.
-    static func blocker(isTrusted: Bool, unavailable: EditUnavailable?) -> String? {
+    static func blocker(isTrusted: Bool, unavailable: EditUnavailable?, isRedoing: Bool = false) -> String? {
         if let unavailable { return unavailable.shortText }
+        // Both would paste, one over the other's text.
+        if isRedoing { return "Still redoing. Try again." }
         return isTrusted ? nil : "Editing needs Accessibility"
     }
 

@@ -200,6 +200,7 @@ struct Preferences {
     static let setupGuideKey = "setupGuide.state"
     static let voiceEditKey = "editing.voiceEdit"
     static let mediaKey = "dictation.media"
+    static let keepsLastAudioKey = "redo.keepLastAudio"
 
     var defaults: UserDefaults = .standard
 
@@ -250,6 +251,13 @@ struct Preferences {
     var mediaWhileDictating: MediaWhileDictating {
         get { defaults.string(forKey: Self.mediaKey).flatMap(MediaWhileDictating.init(rawValue:)) ?? .off }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.mediaKey) }
+    }
+
+    /// The last dictation's audio is held in memory, to redo it with the
+    /// More accurate model. On unless turned off.
+    var keepsLastAudio: Bool {
+        get { defaults.object(forKey: Self.keepsLastAudioKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.keepsLastAudioKey) }
     }
 
     /// The on-screen pill. On unless turned off.

@@ -29,6 +29,8 @@ final class SettingsModel: ObservableObject {
         case paste
         /// Edits the selected text by voice.
         case edit
+        /// Redoes the last dictation with the More accurate model.
+        case redo
     }
 
     enum ModelStatus: Equatable {
@@ -101,6 +103,13 @@ final class SettingsModel: ObservableObject {
     @Published var editShortcutNote: String?
     /// Why selected text can't be rewritten on this Mac, or nil if it can.
     @Published var editUnavailableReason: String?
+    @Published var keepsLastAudio = true
+    @Published var redoShortcut = Shortcut.controlOptionR.displayName
+    @Published var isDefaultRedoShortcut = true
+    /// Why the redo shortcut doesn't work, or nil.
+    @Published var redoShortcutNote: String?
+    /// How the redo's model download is going, or nil.
+    @Published var redoDownloadNote: String?
     @Published var isHistoryEnabled = true
     @Published var savesEveryDictationAsNote = false
     /// Dictations, words and time for today, the last 7 days and all time.
@@ -152,6 +161,8 @@ final class SettingsModel: ObservableObject {
     var onResetPasteShortcut: (() -> Void)?
     var onSetVoiceEditEnabled: ((Bool) -> Void)?
     var onResetEditShortcut: (() -> Void)?
+    var onSetKeepsLastAudio: ((Bool) -> Void)?
+    var onResetRedoShortcut: (() -> Void)?
     var onSetHistoryEnabled: ((Bool) -> Void)?
     var onSetSavesEveryDictationAsNote: ((Bool) -> Void)?
     var onResetUsage: (() -> Void)?
@@ -434,6 +445,7 @@ private struct DictationSection: View {
             MediaRow(model: model)
             SpeedRow(model: model)
             ModelStatusRow(model: model)
+            RedoRows(model: model)
             LanguagesRow(model: model)
             CleanupRow(model: model)
         }
@@ -489,8 +501,9 @@ struct ShortcutRow: View {
         case .rejected:
             return "Use fn, a right-hand modifier, or a key with ⌘ or ⌃, so it doesn't get in the way of typing."
         case .clash(let name):
-            let use = model.isVoiceEditEnabled && name == model.editShortcut ? "edits selected text"
-                : name == model.pasteShortcut ? "pastes the last dictation" : "saves notes"
+            let use = name == model.editShortcut ? "edits selected text"
+                : name == model.pasteShortcut ? "pastes the last dictation"
+                : name == model.redoShortcut ? "redoes the last dictation" : "saves notes"
             return "\(name) \(use). Still using \(model.shortcut)."
         case .taken(let name):
             return "\(name) is used by another app. Still using \(model.shortcut)."
@@ -605,8 +618,37 @@ private struct ActionShortcutRow: View {
     private func use(of name: String) -> String {
         if target != .note, name == model.noteShortcut { return "saving notes" }
         if target != .paste, name == model.pasteShortcut { return "pasting the last dictation" }
-        if target != .edit, model.isVoiceEditEnabled, name == model.editShortcut { return "editing selected text" }
+        if target != .edit, name == model.editShortcut { return "editing selected text" }
+        if target != .redo, name == model.redoShortcut { return "redoing the last dictation" }
         return "dictation"
+    }
+}
+
+/// Redoing the last dictation, and whether its audio is held for that.
+private struct RedoRows: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Keep the last dictation’s audio for a redo", isOn: Binding(
+                get: { model.keepsLastAudio },
+                set: { model.onSetKeepsLastAudio?($0) }
+            ))
+            Text(model.redoDownloadNote ?? "Held in memory only, until the next dictation or quit. Turn it off to hold no audio.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        ActionShortcutRow(
+            model: model,
+            target: .redo,
+            title: "Redo with More accurate",
+            shortcut: model.redoShortcut,
+            isDefault: model.isDefaultRedoShortcut,
+            note: model.redoShortcutNote,
+            onReset: { model.onResetRedoShortcut?() }
+        )
+        .disabled(!model.keepsLastAudio)
     }
 }
 

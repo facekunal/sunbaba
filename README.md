@@ -61,6 +61,7 @@ The try-it box works before Accessibility is allowed; pasting into other apps ne
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
 - **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
+- **Redo with More accurate:** its shortcut (⌃⌥R), and **Keep the last dictation's audio for a redo** (on by default). See [Redo with the More accurate model](#redo-with-the-more-accurate-model).
 - **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), the shortcut that saves the last dictation as a note (⌃⌥S) and the one that pastes it again (⌃⌥V). See [Notes and History](#notes-and-history).
 - **Usage:** words, time and dictations for today, the last 7 days and all time, with **Reset Statistics…**. See [Usage statistics](#usage-statistics).
 - **Open at login.**
@@ -75,6 +76,16 @@ Hold **fn** (the 🌐 key) to talk, in any app. Until Accessibility is allowed, 
 A small popup above the bottom of the screen shows the text with a **Copy** button when the app in front changed after you let go (or stopped hands-free), or when there is clearly no text field: the desktop or a Finder window, or a focused button or similar control. It closes after 10 seconds, waits while the pointer is over it, and never takes keyboard focus. The clipboard is left alone until you click Copy.
 
 Many apps (VS Code and Telegram among them) don't tell macOS whether a text field is focused, so Sunbaba pastes there as usual. **⌃⌥V** pastes your last dictation again, wherever the cursor is now, even with History off (change it under **Notes** in the window). Until you quit, the last one is kept in memory.
+
+### Redo with the More accurate model
+
+When a dictation comes out wrong, press **⌃⌥R** (change it under **Dictation** in the window), or use **Redo with More accurate** on the newest History entry. Sunbaba transcribes the same audio again with the More accurate model, whatever **Speed** is set to, using the languages and app settings of the original, then cleans it up as usual.
+
+The new text replaces the old only when Sunbaba can see that the old text is still where it pasted it, in the same field, with the cursor right after it. Otherwise, and in apps that don't report their text (and always from the History button), a popup shows the new text with **Copy**. Nothing is pasted twice. The redone text is added to History as a new entry.
+
+The model is loaded for each redo and freed afterwards, unless **Speed** already uses it, so a redo takes longer than a dictation. If it isn't downloaded, Sunbaba asks first; your Speed setting doesn't change.
+
+To make this possible the audio of your latest dictation is held in memory, never on disk, until the next dictation or until you quit. Turn off **Keep the last dictation's audio for a redo** to hold none.
 
 ### Notes and History
 
@@ -113,6 +124,7 @@ Turn **Edit selected text by voice** on in the window. Then select some text in 
 - Nothing is pasted into a terminal, including the terminal panel of editors that say what it is. A rewrite with line breaks or tabs is pasted only into a field that Accessibility confirms is editable and holds your selection; otherwise it is shown in the popup with **Copy**. A one-line rewrite is pasted either way, so an unrecognised terminal could receive it at the prompt, though without the line break that would run it.
 - If you switch apps, change the selection, or a panel such as a launcher takes the keyboard while it works, nothing is pasted; the rewrite is shown in a popup with **Copy**.
 - The rewrite is pasted as plain text, so formatting in the selection is lost.
+- A redo and an edit don't run at once. After an edit pastes, a redo of the last dictation shows its text with **Copy** instead of replacing anything, so the edit is never overwritten. The spoken instruction is never kept for redo.
 - **Copy Text Before Last Edit** in the menu brings back what the last edit replaced. It is kept in memory only, until the next edit or quitting. Edits don't go into History or the usage statistics.
 
 ### Lowering other audio

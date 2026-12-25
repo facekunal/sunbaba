@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
 import Testing
@@ -550,11 +551,14 @@ struct EditShortcutTests {
 
     @Test func cannotShareKeysWithAnotherShortcut() {
         func allowed(_ shortcut: Shortcut, dictation: Shortcut = .fn) -> Bool {
-            shortcut.canEditSelection(besides: dictation, savingNotes: .controlOptionS, pasting: .controlOptionV)
+            shortcut.canEditSelection(
+                besides: dictation, savingNotes: .controlOptionS, pasting: .controlOptionV, redoing: .controlOptionR
+            )
         }
         #expect(allowed(.controlOptionE))
         #expect(!allowed(.controlOptionS))
         #expect(!allowed(.controlOptionV))
+        #expect(!allowed(.controlOptionR))
         #expect(!allowed(.controlOptionSpace))
         #expect(!allowed(.controlOptionE, dictation: .controlOptionE))
         #expect(!allowed(.fn))
@@ -586,5 +590,85 @@ struct RewritingPillTests {
     @Test func listeningWins() {
         let state = PillState.current(isListening: true, pendingTranscriptions: 0, result: nil, isRewriting: true)
         #expect(state == .listening)
+    }
+}
+
+struct ShortcutAssignmentTests {
+    private let defaults = ShortcutAssignments(
+        dictation: .fn, saveNote: .controlOptionS, pasteLast: .controlOptionV,
+        redo: .controlOptionR, edit: .controlOptionE
+    )
+
+    @Test func noShortcutCanTakeAnothersKeys() {
+        let roles = ShortcutAssignments.Role.allCases
+        for role in roles {
+            for other in roles where other != role {
+                #expect(defaults.isTaken(defaults[other], changing: role), "\(role) took \(other)")
+            }
+        }
+    }
+
+    @Test func theDefaultsDoNotClash() {
+        for role in ShortcutAssignments.Role.allCases {
+            #expect(!defaults.isTaken(defaults[role], changing: role))
+        }
+    }
+
+    @Test func onlyDictationMayUseItsFallbackKeys() {
+        for role in ShortcutAssignments.Role.allCases {
+            #expect(defaults.isTaken(.controlOptionSpace, changing: role) == (role != .dictation))
+        }
+    }
+
+    @Test func theSavedDefaultsAreTheOnesChecked() {
+        let store = UserDefaults(suiteName: "keys-\(UUID().uuidString)")!
+        #expect(ShortcutStore.editSelection(defaults: store).load() == .controlOptionE)
+        #expect(ShortcutStore.redoLast(defaults: store).load() == .controlOptionR)
+        #expect(ShortcutStore.editSelection(defaults: store).key != ShortcutStore.redoLast(defaults: store).key)
+    }
+
+    @Test func hotKeyIDsAreAllDifferent() {
+        let ids = HotKeyID.allCases.map(\.rawValue)
+        #expect(Set(ids).count == ids.count)
+    }
+}
+
+@MainActor
+struct VoiceEditAndRedoTests {
+    private func keptAudio() -> (LastAudio, UUID) {
+        var last = LastAudio()
+        let id = UUID()
+        let audio = CapturedAudio(samples: Array(repeating: 0, count: 16_000), sampleRate: 16_000)
+        last.keep(audio, number: 7, settings: DictationSettings(global: Preferences(
+            defaults: UserDefaults(suiteName: "redo-\(UUID().uuidString)")!
+        )), target: PasteTarget(processID: 1, name: "Editor"))
+        last.produced(number: 7, id: id, text: "old")
+        last.anchored(number: 7, at: PasteAnchor(
+            element: AXUIElementCreateSystemWide(), processID: 1, pasted: PastedRange(location: 0, text: "old")
+        ))
+        return (last, id)
+    }
+
+    @Test func aPastedEditKeepsTheAudioButForgetsWhereTheTextWent() {
+        var (last, id) = keptAudio()
+        #expect(last.kept?.anchor != nil)
+        last.editPasted()
+        #expect(last.kept?.anchor == nil)
+        #expect(last.holds(7))
+        #expect(last.kept?.entryID == id)
+        #expect(last.kept?.text == "old")
+    }
+
+    @Test func aRedoWaitsForAnEdit() {
+        let availability = RedoAvailability.check(
+            isEnabled: true, hasAudio: true, isBusy: false, isEditing: true,
+            variants: [.moreAccurate: "large"], isDownloaded: { _ in true }
+        )
+        #expect(availability == .busy)
+    }
+
+    @Test func anEditWaitsForARedo() {
+        #expect(VoiceEdit.blocker(isTrusted: true, unavailable: nil, isRedoing: true) == "Still redoing. Try again.")
+        #expect(VoiceEdit.blocker(isTrusted: true, unavailable: nil, isRedoing: false) == nil)
     }
 }

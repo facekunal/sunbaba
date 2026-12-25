@@ -53,6 +53,8 @@ enum PasteHold: Equatable {
     case unconfirmedField
     /// Another app has the keyboard, or it can't be told which does.
     case focusElsewhere
+    /// A redone dictation that can't safely replace what was pasted.
+    case redone
 
     /// Nil pastes. A missing target or front app pastes too.
     static func reason(target: PasteTarget?, front: PasteTarget?, field: () -> FocusedField) -> PasteHold? {
@@ -71,12 +73,14 @@ enum PasteHold: Equatable {
         case .unconfirmedField: return "Not pasted: couldn't confirm the text field"
         case .focusElsewhere: return "Not pasted: couldn't confirm where typing goes"
         case .appChanged(let from, let to): return "Not pasted: you switched from \(from) to \(to)"
+        case .redone: return "Redone with the More accurate model"
         }
     }
 }
 
 /// Reads the focused element through Accessibility. Only its role and whether
-/// it can be set are read, never its contents.
+/// it can be set are read here, never its contents. (A redo does read them,
+/// in `PasteAnchor`.)
 enum FocusedFieldReader {
     private static let timeout: Float = 0.25
 
