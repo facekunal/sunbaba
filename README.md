@@ -55,6 +55,7 @@ The try-it box works before Accessibility is allowed; pasting into other apps ne
 - **Shortcut (hold to talk):** click it and press the new shortcut. It can be `fn`, a right-hand modifier on its own (Right ⌘, ⌥, ⌃ or ⇧), or a key with ⌘ or ⌃. A plain key is refused, and a shortcut another app already has leaves the old one working. Esc cancels, and Reset goes back to `fn`. macOS doesn't report every clash with its own shortcuts. A new shortcut works at once and is kept after a relaunch.
 - **Hands-free:** on by default. Double-tap the shortcut to talk without holding it. See [Hands-free](#hands-free).
 - **Edit selected text by voice:** off by default. See [Editing by voice](#editing-by-voice).
+- **Music and videos:** Off (the default) or Lower volume. See [Lowering other audio](#lowering-other-audio).
 - **Speed:** Faster, Auto or More accurate. This switches the speech model. Auto is the model WhisperKit recommends for this Mac; Faster and More accurate are picked from the multilingual models WhisperKit lists as supported on it. A model that isn't downloaded yet shows its size first and asks. Dictation keeps working with the current model while the new one downloads and loads; if that fails, the current model stays and **Try Again** retries. Each downloaded model is remembered, so switching back works with Wi-Fi off.
 - **Languages:** Auto, or the languages you dictate in. See [Languages](#languages).
 - **Clean up speech:** Remove fillers (the default), Fillers and corrections, or Off. See [Cleaning up speech](#cleaning-up-speech).
@@ -113,6 +114,10 @@ Turn **Edit selected text by voice** on in the window. Then select some text in 
 - If you switch apps or change the selection while it works, nothing is pasted; the rewrite is shown in a popup with **Copy**.
 - The rewrite is pasted as plain text, so formatting in the selection is lost.
 - **Copy Text Before Last Edit** in the menu brings back what the last edit replaced. It is kept in memory only, until the next edit or quitting. Edits don't go into History or the usage statistics.
+
+### Lowering other audio
+
+With **Lower volume** chosen, the Mac's output volume drops to a quarter of where it was while the microphone is on, holding or hands-free, and goes back when it closes, including after Esc or another cancel. Everything playing through that output is quieter, calls included. If you change the volume during a dictation, your level is kept. If Sunbaba quits or crashes mid-dictation, the volume is put back the next time it opens. An output with no volume control (many HDMI displays) is left alone. The microphone opens on every press of the shortcut, so `fn`+arrow or a single tap dips the volume for a moment. Logs record only that audio was lowered or restored.
 
 ### The on-screen pill
 

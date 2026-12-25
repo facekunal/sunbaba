@@ -80,6 +80,7 @@ final class SettingsModel: ObservableObject {
     /// use when it's pressed twice.
     @Published var isModifierShortcut = true
     @Published var isHandsFreeEnabled = true
+    @Published var mediaWhileDictating = MediaWhileDictating.off
     @Published var areProductivityCommandsEnabled = true
     /// Why the chosen shortcut isn't the one that works right now.
     @Published var shortcutNote: String?
@@ -163,6 +164,7 @@ final class SettingsModel: ObservableObject {
     var onChooseCleanup: ((CleanupLevel) -> Void)?
     var onSetPillEnabled: ((Bool) -> Void)?
     var onSetHandsFreeEnabled: ((Bool) -> Void)?
+    var onChooseMediaWhileDictating: ((MediaWhileDictating) -> Void)?
     var onSetProductivityCommandsEnabled: ((Bool) -> Void)?
     var onSetOpenAtLogin: ((Bool) -> Void)?
     var onOpenLoginItems: (() -> Void)?
@@ -429,6 +431,7 @@ private struct DictationSection: View {
             HandsFreeRow(model: model)
             VoiceEditRow(model: model)
             ProductivityCommandsRow(model: model)
+            MediaRow(model: model)
             SpeedRow(model: model)
             ModelStatusRow(model: model)
             LanguagesRow(model: model)
@@ -765,6 +768,29 @@ private struct ProductivityCommandsRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct MediaRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Music and videos", selection: Binding(
+                get: { model.mediaWhileDictating },
+                set: { model.onChooseMediaWhileDictating?($0) }
+            )) {
+                ForEach(MediaWhileDictating.allCases) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            if model.mediaWhileDictating == .lowerVolume {
+                Text("Turns the Mac’s output volume down while the microphone is on, then puts it back. Some outputs, such as many HDMI displays, have no volume to change.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

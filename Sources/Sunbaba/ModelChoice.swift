@@ -199,6 +199,7 @@ struct Preferences {
     static let productivityCommandsKey = "dictation.productivityCommands"
     static let setupGuideKey = "setupGuide.state"
     static let voiceEditKey = "editing.voiceEdit"
+    static let mediaKey = "dictation.media"
 
     var defaults: UserDefaults = .standard
 
@@ -243,6 +244,12 @@ struct Preferences {
     var isVoiceEditEnabled: Bool {
         get { defaults.bool(forKey: Self.voiceEditKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.voiceEditKey) }
+    }
+
+    /// Music and videos are left alone unless a choice says otherwise.
+    var mediaWhileDictating: MediaWhileDictating {
+        get { defaults.string(forKey: Self.mediaKey).flatMap(MediaWhileDictating.init(rawValue:)) ?? .off }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.mediaKey) }
     }
 
     /// The on-screen pill. On unless turned off.

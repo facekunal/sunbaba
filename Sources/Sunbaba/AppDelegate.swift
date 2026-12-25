@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
     private let shortcuts = ShortcutController()
     private let audioCapture = AudioCapture()
+    private let volumeLowerer = VolumeLowerer(output: SystemOutputVolume())
     private let transcriber = Transcriber()
     private let corrector = SelfCorrector()
     private let textInserter = TextInserter()
@@ -88,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
+        // In case Sunbaba quit mid-dictation with the volume turned down.
+        volumeLowerer.restore()
 
         let menuBar = MenuBarController()
         self.menuBar = menuBar
@@ -157,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         recorder.stop()
         shortcuts.stop()
-        _ = audioCapture.stop()
+        _ = stopCapture()
     }
 
     /// Brings the window forward, or opens it.
@@ -190,6 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.audioCapture.isCapturing {
                     let elapsed = DictationTimings.milliseconds(ContinuousClock.now - pressed)
                     Log.latency.info("Microphone started \(elapsed, privacy: .public) ms after the shortcut was pressed")
+                    if self.preferences.mediaWhileDictating == .lowerVolume {
+                        self.volumeLowerer.lower()
+                    }
                 }
                 if self.currentSettings.cleanup == .fillersAndCorrections {
                     // Load the language model while the user speaks.
@@ -225,7 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let target = PasteTarget(NSWorkspace.shared.frontmostApplication)
         let startApp = handsFreeStartApp
         handsFreeStartApp = nil
-        guard let audio = audioCapture.stop() else {
+        guard let audio = stopCapture() else {
             updateIndicator()
             // Nothing was recording, so say why. Only on a real release: fn
             // also goes down for fn-arrow, and a dialog then would take the
@@ -250,8 +256,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// mid-hold.
     private func discardDictation() {
         Log.hotKey.info("Recording discarded")
-        _ = audioCapture.stop()
+        _ = stopCapture()
         updateIndicator()
+    }
+
+    /// Every way a recording ends goes through here, so the volume is
+    /// always put back.
+    private func stopCapture() -> CapturedAudio? {
+        // Before the microphone closes: AirPods may change mode, and with
+        // it their volume, when it does.
+        volumeLowerer.restore()
+        return audioCapture.stop()
     }
 
     // MARK: - Editing by voice
@@ -272,6 +287,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             do {
                 try await self.audioCapture.start()
+                // The instruction is heard over music too.
+                if self.audioCapture.isCapturing, self.preferences.mediaWhileDictating == .lowerVolume {
+                    self.volumeLowerer.lower()
+                }
             } catch AudioCapture.CaptureError.microphoneAccessDenied {
                 self.isRecordingEdit = false
                 self.pill.show(.problem(.microphoneOff))
@@ -287,14 +306,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func cancelEdit() {
         guard isRecordingEdit else { return }
         isRecordingEdit = false
-        _ = audioCapture.stop()
+        _ = stopCapture()
         updateIndicator()
     }
 
     private func stopEdit() {
         guard isRecordingEdit else { return }
         isRecordingEdit = false
-        guard let audio = audioCapture.stop() else {
+        guard let audio = stopCapture() else {
             updateIndicator()
             return
         }
@@ -1136,6 +1155,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recorder.onFinish = { [weak self] outcome in self?.finishRecordingShortcut(outcome) }
 
         settings.isPillEnabled = preferences.isPillEnabled
+        settings.mediaWhileDictating = preferences.mediaWhileDictating
+        settings.onChooseMediaWhileDictating = { [weak self] choice in
+            guard let self else { return }
+            self.preferences.mediaWhileDictating = choice
+            self.settings.mediaWhileDictating = choice
+        }
         settings.isHandsFreeEnabled = preferences.isHandsFreeEnabled
         settings.areProductivityCommandsEnabled = preferences.areProductivityCommandsEnabled
         settings.onSetHandsFreeEnabled = { [weak self] enabled in
