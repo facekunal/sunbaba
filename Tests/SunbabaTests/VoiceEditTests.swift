@@ -531,6 +531,19 @@ struct SelectionClipboardTests {
         #expect(app.isClipboardRestored)
     }
 
+    @Test func overlappingPastesTakeTurnsAndKeepTheClipboard() async {
+        let app = FakeApp()
+        app.fillClipboard()
+        let inserter = app.inserter
+        let target = target
+        async let first = inserter.replaceSelection(of: "old", with: "one", into: target) { _ in true }
+        async let second = inserter.replaceSelection(of: "old", with: "two", into: target) { _ in true }
+        let outcomes = await [first, second]
+        #expect(outcomes == [.pasted, .pasted])
+        #expect(app.pasted.sorted() == ["one", "two"])
+        #expect(app.isClipboardRestored)
+    }
+
     @Test func heldKeysPasteNothing() async {
         let app = FakeApp()
         app.fillClipboard()
