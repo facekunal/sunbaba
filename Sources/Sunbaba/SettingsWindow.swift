@@ -29,6 +29,8 @@ final class SettingsModel: ObservableObject {
         case paste
         /// Redoes the last dictation with the More accurate model.
         case redo
+        /// Polishes the last pasted dictation.
+        case polish
     }
 
     enum ModelStatus: Equatable {
@@ -101,6 +103,12 @@ final class SettingsModel: ObservableObject {
     @Published var redoShortcutNote: String?
     /// How the redo's model download is going, or nil.
     @Published var redoDownloadNote: String?
+    @Published var polishShortcut = Shortcut.controlOptionP.displayName
+    @Published var isDefaultPolishShortcut = true
+    /// Why the polish shortcut doesn't work, or nil.
+    @Published var polishShortcutNote: String?
+    /// Why polishing can't run on this Mac, or nil.
+    @Published var polishUnavailableNote: String?
     @Published var isHistoryEnabled = true
     @Published var savesEveryDictationAsNote = false
     /// Dictations, words and time for today, the last 7 days and all time.
@@ -152,6 +160,7 @@ final class SettingsModel: ObservableObject {
     var onResetPasteShortcut: (() -> Void)?
     var onSetKeepsLastAudio: ((Bool) -> Void)?
     var onResetRedoShortcut: (() -> Void)?
+    var onResetPolishShortcut: (() -> Void)?
     var onSetHistoryEnabled: ((Bool) -> Void)?
     var onSetSavesEveryDictationAsNote: ((Bool) -> Void)?
     var onResetUsage: (() -> Void)?
@@ -434,6 +443,7 @@ private struct DictationSection: View {
             SpeedRow(model: model)
             ModelStatusRow(model: model)
             RedoRows(model: model)
+            PolishRow(model: model)
             LanguagesRow(model: model)
             CleanupRow(model: model)
         }
@@ -490,7 +500,8 @@ struct ShortcutRow: View {
             return "Use fn, a right-hand modifier, or a key with ⌘ or ⌃, so it doesn't get in the way of typing."
         case .clash(let name):
             let use = name == model.pasteShortcut ? "pastes the last dictation"
-                : name == model.redoShortcut ? "redoes the last dictation" : "saves notes"
+                : name == model.redoShortcut ? "redoes the last dictation"
+                : name == model.polishShortcut ? "polishes the last dictation" : "saves notes"
             return "\(name) \(use). Still using \(model.shortcut)."
         case .taken(let name):
             return "\(name) is used by another app. Still using \(model.shortcut)."
@@ -574,6 +585,7 @@ private struct ActionShortcutRow: View {
         if target != .note, name == model.noteShortcut { return "saving notes" }
         if target != .paste, name == model.pasteShortcut { return "pasting the last dictation" }
         if target != .redo, name == model.redoShortcut { return "redoing the last dictation" }
+        if target != .polish, name == model.polishShortcut { return "polishing the last dictation" }
         return "dictation"
     }
 }
@@ -603,6 +615,24 @@ private struct RedoRows: View {
             onReset: { model.onResetRedoShortcut?() }
         )
         .disabled(!model.keepsLastAudio)
+    }
+}
+
+/// Polishing the last pasted dictation with Apple's on-device model.
+private struct PolishRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        ActionShortcutRow(
+            model: model,
+            target: .polish,
+            title: "Polish the last dictation",
+            shortcut: model.polishShortcut,
+            isDefault: model.isDefaultPolishShortcut,
+            note: model.polishShortcutNote ?? model.polishUnavailableNote
+                ?? "Fixes grammar, punctuation and awkward phrasing in the text you just pasted, using Apple’s on-device model. Nothing leaves this Mac. Works until you type, click or switch apps.",
+            onReset: { model.onResetPolishShortcut?() }
+        )
     }
 }
 

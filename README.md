@@ -61,6 +61,7 @@ The try-it box works before Accessibility is allowed; pasting into other apps ne
 - **Dictionary:** words and phrases pasted the way you write them. See [Personal dictionary](#personal-dictionary).
 - **On-screen indicator:** turns the pill off. With it off, nothing shows that text is still being transcribed.
 - **Redo with More accurate:** its shortcut (⌃⌥R), and **Keep the last dictation's audio for a redo** (on by default). See [Redo with the More accurate model](#redo-with-the-more-accurate-model).
+- **Polish the last dictation:** its shortcut (⌃⌥P). See [Polish the last dictation](#polish-the-last-dictation).
 - **Notes:** **Keep History** (on by default), **Save every dictation as a note** (off), the shortcut that saves the last dictation as a note (⌃⌥S) and the one that pastes it again (⌃⌥V). See [Notes and History](#notes-and-history).
 - **Usage:** words, time and dictations for today, the last 7 days and all time, with **Reset Statistics…**. See [Usage statistics](#usage-statistics).
 - **Open at login.**
@@ -85,6 +86,14 @@ The new text replaces the old only when Sunbaba can see that the old text is sti
 The model is loaded for each redo and freed afterwards, unless **Speed** already uses it, so a redo takes longer than a dictation. If it isn't downloaded, Sunbaba asks first; your Speed setting doesn't change.
 
 To make this possible the audio of your latest dictation is held in memory, never on disk, until the next dictation or until you quit. Turn off **Keep the last dictation's audio for a redo** to hold none.
+
+### Polish the last dictation
+
+Right after a dictation is pasted, press **⌃⌥P** (change it under **Dictation** in the window). Apple's on-device model fixes its grammar, punctuation and awkward phrasing, keeping your meaning, tone and language, and the polished text replaces what was pasted. Nothing is summarised or added, and a dictated question or request is polished, not answered. Words from your [personal dictionary](#personal-dictionary) are kept exactly as you spell them. Nothing leaves this Mac.
+
+It needs macOS 26 or later with Apple Intelligence on, and Accessibility. It works only until you move on: once you type, click or switch apps, Sunbaba can't be sure the text is still right before the cursor, so the shortcut says so and does nothing. To replace the text, Sunbaba selects back over it with Shift-←, copies the selection to check it is exactly what was pasted, and pastes over it only if it is. Your clipboard is put back afterwards. Each dictation is polished once, up to 2,000 characters.
+
+The polished text is kept in History, and in the note if the note still reads as it was pasted. What was heard is kept as it was.
 
 ### Notes and History
 

@@ -131,15 +131,106 @@ final class TextInserter {
     // MARK: - Keystroke
 
     private static func sendCommandV() {
+        sendKey(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
+    }
+
+    /// Presses and releases one key. The flags are set alone, so modifiers
+    /// still held from a shortcut don't turn it into a different one. The
+    /// events carry `SunbabaEvent.tag`, so Sunbaba's own watchers skip them.
+    private static func sendKey(_ key: CGKeyCode, flags: CGEventFlags) {
         let source = CGEventSource(stateID: .combinedSessionState)
-        let vKey = CGKeyCode(kVK_ANSI_V)
-        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKey, keyDown: true)
-        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKey, keyDown: false)
-        // Set Command alone, so modifiers still held from the dictation
-        // shortcut don't turn this into a different shortcut.
-        keyDown?.flags = .maskCommand
-        keyUp?.flags = .maskCommand
-        keyDown?.post(tap: .cghidEventTap)
-        keyUp?.post(tap: .cghidEventTap)
+        for isDown in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown) else { continue }
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: SunbabaEvent.tag)
+            event.post(tap: .cghidEventTap)
+        }
+    }
+
+    // MARK: - Replacing pasted text
+
+    enum ReplaceOutcome: Equatable {
+        case replaced
+        /// Accessibility isn't allowed, so no keys can be sent.
+        case needsAccessibility
+        /// `beforeStart` said no: the text may have moved.
+        case movedOn
+        /// What was selected and copied wasn't exactly `expected`. The
+        /// selection was collapsed and the clipboard put back.
+        case notFound
+    }
+
+    /// How long the app gets to copy the selection.
+    static let copyTimeout: Duration = .milliseconds(500)
+
+    /// Replaces `expected`, which must be right before the cursor, with
+    /// `replacement`: selects back one character at a time, copies the
+    /// selection to check it, and pastes over it only on an exact match.
+    /// The clipboard is put back afterwards, as `insert` does.
+    ///
+    /// The selected text is compared and thrown away; it's never kept or
+    /// logged. `beforeStart` runs right before the first key is sent; false
+    /// stops with nothing touched.
+    func replace(_ expected: String, with replacement: String, beforeStart: () -> Bool) async -> ReplaceOutcome {
+        while isBusy {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        isBusy = true
+        defer { isBusy = false }
+
+        guard AXIsProcessTrusted() else { return .needsAccessibility }
+        guard beforeStart() else { return .movedOn }
+
+        let pasteboard = NSPasteboard.general
+        let saved = Self.snapshot(of: pasteboard)
+
+        let leftArrow = CGKeyCode(kVK_LeftArrow)
+        for step in 0..<expected.count {
+            Self.sendKey(leftArrow, flags: .maskShift)
+            // A breath now and then, so a slow app doesn't drop keys.
+            if step % 50 == 49 {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
+        let beforeCopy = pasteboard.changeCount
+        Self.sendKey(CGKeyCode(kVK_ANSI_C), flags: .maskCommand)
+        let deadline = ContinuousClock.now + Self.copyTimeout
+        while pasteboard.changeCount == beforeCopy, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let copied = pasteboard.changeCount == beforeCopy ? nil : pasteboard.string(forType: .string)
+
+        guard copied == expected else {
+            // Collapse the selection, so typing doesn't replace it.
+            Self.sendKey(CGKeyCode(kVK_RightArrow), flags: [])
+            if pasteboard.changeCount != beforeCopy {
+                Self.restore(saved, to: pasteboard)
+            }
+            return .notFound
+        }
+
+        pasteboard.clearContents()
+        pasteboard.setString(replacement, forType: .string)
+        pasteboard.setData(Data(), forType: Self.transientType)
+        let ourChangeCount = pasteboard.changeCount
+        Self.sendCommandV()
+
+        try? await Task.sleep(for: Self.restoreDelay)
+        if pasteboard.changeCount == ourChangeCount {
+            Self.restore(saved, to: pasteboard)
+        }
+        return .replaced
+    }
+}
+
+/// Marks the keys Sunbaba sends, so its own watchers can tell them from the
+/// user's.
+enum SunbabaEvent {
+    /// Put in `eventSourceUserData`. Any value other apps are unlikely to use.
+    static let tag: Int64 = 0x5355_4E42 // "SUNB"
+
+    static func isOurs(_ event: CGEvent?) -> Bool {
+        event?.getIntegerValueField(.eventSourceUserData) == tag
     }
 }

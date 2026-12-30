@@ -39,6 +39,13 @@ struct Shortcut: Equatable {
         displayName: "⌃⌥R"
     )
 
+    /// Polishes the last pasted dictation, unless changed.
+    static let controlOptionP = Shortcut(
+        keyCode: UInt16(kVK_ANSI_P),
+        modifiers: UInt32(controlKey | optionKey),
+        displayName: "⌃⌥P"
+    )
+
     /// The same keys, whatever they're called.
     func hasSameKeys(as other: Shortcut) -> Bool {
         keyCode == other.keyCode && modifiers == other.modifiers
@@ -59,6 +66,11 @@ struct Shortcut: Equatable {
     /// Like `canPasteLast`, and pasting keeps its keys too.
     func canRedo(besides dictation: Shortcut, savingNotes: Shortcut, pasting: Shortcut) -> Bool {
         canPasteLast(besides: dictation, savingNotes: savingNotes) && !hasSameKeys(as: pasting)
+    }
+
+    /// Like `canRedo`, and redoing keeps its keys too.
+    func canPolish(besides dictation: Shortcut, savingNotes: Shortcut, pasting: Shortcut, redoing: Shortcut) -> Bool {
+        canRedo(besides: dictation, savingNotes: savingNotes, pasting: pasting) && !hasSameKeys(as: redoing)
     }
 
     init(keyCode: UInt16, modifiers: UInt32, displayName: String) {
@@ -158,6 +170,11 @@ struct ShortcutStore {
     /// The store for the shortcut that redoes the last dictation.
     static func redoLast(defaults: UserDefaults = .standard) -> ShortcutStore {
         ShortcutStore(defaults: defaults, key: "shortcut.redoLast", fallback: .controlOptionR)
+    }
+
+    /// The store for the shortcut that polishes the last pasted dictation.
+    static func polishLast(defaults: UserDefaults = .standard) -> ShortcutStore {
+        ShortcutStore(defaults: defaults, key: "shortcut.polishLast", fallback: .controlOptionP)
     }
 
     /// `fallback` if nothing usable is saved.
