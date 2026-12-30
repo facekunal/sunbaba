@@ -45,6 +45,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var redoDownload: String?
     /// Stands for the redo among the dictations in flight.
     private static let redoNumber = -1
+    /// The last dictation pasted, in memory only, for the polish shortcut.
+    private var pasteRecord: PasteRecord?
+    /// Counts pastes, to tell a record from a later one.
+    private var pasteSerial = 0
+    /// Notices when the user types or clicks after a paste.
+    private let pasteWatcher = PasteWatcher()
+    private let polisher = Polisher()
+    /// The polish shortcut is being handled.
+    private var isPolishing = false
     private lazy var notesWindow = NotesWindowController(model: notes)
     /// Cleanup and the dictionary, shared with the audio eval.
     private lazy var textPipeline = TextPipeline(corrector: corrector)
@@ -104,6 +113,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.onSaveNote = { [weak self] in self?.saveLastDictation() }
         shortcuts.onPasteLast = { [weak self] in self?.pasteLastDictation() }
         shortcuts.onRedo = { [weak self] in self?.redoLastDictation() }
+        shortcuts.onPolish = { [weak self] in self?.polishLastDictation() }
+        pasteWatcher.onMovedOn = { [weak self] in self?.pasteRecord?.hasMovedOn = true }
+        pasteWatcher.isShortcut = { [weak self] keyCode, flags in
+            guard let shortcut = self?.shortcuts.polishShortcut else { return false }
+            return keyCode == shortcut.keyCode && ShortcutRecorder.carbonModifiers(flags: flags) == shortcut.modifiers
+        }
         notes.onRedo = { [weak self] in self?.redoLastDictation() }
         lastAudio.isEnabled = preferences.keepsLastAudio
         shortcuts.isRedoEnabled = preferences.keepsLastAudio
@@ -112,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.keeper.forget()
             self?.uncounted = UncountedDictation()
             self?.dropLastAudio()
+            self?.forgetPaste()
         }
         shortcuts.onStart = { [weak self] in self?.startDictation() }
         shortcuts.onStop = { [weak self] in self?.stopDictation() }
@@ -163,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.stop()
         _ = stopCapture()
         dropLastAudio()
+        forgetPaste()
     }
 
     /// Brings the window forward, or opens it.
@@ -345,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let id = self.recordDictation(rawTranscript: transcript.text, cleanedText: text, target: target)
                     let dictation = HeldDictation(id: id, text: text, seconds: audio.duration)
                     self.lastDictationProduced(text, id: id, number: number)
-                    timings.placed = await self.insert(text, into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: dictation)
+                    timings.placed = await self.insert(text, into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: dictation, polishable: PastedDictation(noteID: id, language: transcript.language))
                 } else {
                     self.setupGuide.report(.nothingHeard)
                 }
@@ -390,15 +407,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Said on its own, it's just the line break, which isn't worth
             // keeping in History.
             var held: HeldDictation?
+            var noteID: UUID?
             if !text.isEmpty {
                 let id = recordDictation(rawTranscript: prefix, cleanedText: text + "\n", target: target)
+                noteID = id
                 // A line break on its own is an empty dictation and isn't counted.
                 held = HeldDictation(id: id, text: text, seconds: audioSeconds)
                 lastDictationProduced(text + "\n", id: id, number: number)
             } else {
                 lastAudio.drop(number: number)
             }
-            return await insert(text + "\n", into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: held)
+            return await insert(text + "\n", into: target, dictation: number, handsFreeStartApp: handsFreeStartApp, counting: held, polishable: PastedDictation(noteID: noteID, language: language))
         case .saveAsNote(let content):
             guard !content.isEmpty else { pill.show(.productivity("Nothing to save")); return nil }
             let transcript = Transcriber.Transcript(text: content, language: language)
@@ -468,6 +487,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Follows the app in front. Sunbaba doesn't count, so opening Settings
     /// keeps the app you were in.
     private func frontmostAppChanged() {
+        // Another app in front, Sunbaba's own window included: the pasted
+        // text can't be polished any more.
+        if let record = pasteRecord, !record.hasMovedOn,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != record.processID {
+            pasteRecord?.hasMovedOn = true
+            pasteWatcher.stop()
+        }
         if let app = NSWorkspace.shared.frontmostApplication,
            let bundleID = app.bundleIdentifier,
            bundleID != Bundle.main.bundleIdentifier {
@@ -596,8 +622,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `counting` is what to add to the usage statistics once the text is
     /// pasted or copied, now or later from the popup or the paste-last
     /// shortcut. Nil for text that is already counted or never is.
+    ///
+    /// `polishable` is the dictation the text came from; once pasted, the
+    /// polish shortcut can act on it.
     @discardableResult
-    private func insert(_ text: String, into target: PasteTarget?, dictation number: Int?, handsFreeStartApp: pid_t?, counting: HeldDictation?) async -> ContinuousClock.Instant? {
+    private func insert(_ text: String, into target: PasteTarget?, dictation number: Int?, handsFreeStartApp: pid_t?, counting: HeldDictation?, polishable: PastedDictation? = nil) async -> ContinuousClock.Instant? {
         if setupGuide.takesDictation(for: target) {
             setupGuide.receive(text)
             pill.show(.done)
@@ -624,6 +653,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.pill.show(.done)
             }
             if let number { self?.finishDictation(number) }
+            // Watched from now, so a key pressed while the clipboard waits
+            // to be restored counts too.
+            if let polishable { self?.rememberPaste(text, of: polishable) }
         }
         switch outcome {
         case .pasted(let sentAt):
@@ -682,7 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await self.waitForModifierRelease()
             self.recovery.close()
             // Counted here only if it was held back and hasn't been since.
-            await self.insert(dictation.cleanedText, into: nil, dictation: nil, handsFreeStartApp: nil, counting: self.uncounted.waiting(dictation.id))
+            await self.insert(dictation.cleanedText, into: nil, dictation: nil, handsFreeStartApp: nil, counting: self.uncounted.waiting(dictation.id), polishable: PastedDictation(noteID: dictation.id, language: nil))
         }
     }
 
@@ -806,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
                 self.finishDictation(Self.redoNumber)
-                await self.deliverRedo(cleaned + suffix, rawTranscript: spoken.text, number: kept.number)
+                await self.deliverRedo(cleaned + suffix, rawTranscript: spoken.text, language: spoken.language, number: kept.number)
             } catch {
                 // Stopped on purpose, so not a failure.
                 guard self.lastAudio.holds(kept.number) else { return }
@@ -834,7 +866,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Replaces the pasted text if it's verifiably still there, and otherwise
     /// shows the new text with Copy. Never pastes a second copy.
-    private func deliverRedo(_ text: String, rawTranscript: String, number: Int) async {
+    private func deliverRedo(_ text: String, rawTranscript: String, language: String?, number: Int) async {
         guard let kept = lastAudio.kept, kept.number == number else { return }
         if kept.anchor?.pasted.text == text {
             pill.show(.productivity("Same text"))
@@ -844,10 +876,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The redone text is a new History entry; the old one's transcript
         // is never rewritten. It's counted only if the first try wasn't.
         var counting: HeldDictation?
+        var noteID = kept.entryID
         if let entryID = kept.entryID, kept.text == text {
             counting = uncounted.waiting(entryID)
         } else {
             let id = recordDictation(rawTranscript: rawTranscript, cleanedText: text, target: kept.target)
+            noteID = id
             if let oldID = kept.entryID {
                 counting = uncounted.redone(oldID, as: id, text: text)
             } else {
@@ -863,11 +897,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await waitForModifierRelease()
         guard lastAudio.holds(number) else { return }
         let target = PasteTarget(processID: anchor.processID, name: kept.target?.name ?? "another app")
+        let pastedFrom = PastedDictation(noteID: noteID, language: language)
         let outcome = await textInserter.insert(text, into: target, beforePaste: { [weak self] in
             guard let self, !self.audioCapture.isCapturing, self.lastAudio.holds(number) else { return false }
             return anchor.select()
         }) { [weak self] in
             self?.pill.show(.done)
+            self?.rememberPaste(text, of: pastedFrom)
         }
         switch outcome {
         case .pasted:
@@ -938,6 +974,134 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard redoDownload != nil, case .downloading(let fraction) = phase else { return }
         let percent = Int((min(max(fraction, 0), 1) * 100).rounded(.down))
         settings.redoDownloadNote = "Downloading the More accurate model… \(percent)%"
+    }
+
+    // MARK: - Polish
+
+    /// Notes what was just pasted, and where, so the polish shortcut can
+    /// find it. Held in memory only, and replaced by the next paste.
+    private func rememberPaste(_ text: String, of dictation: PastedDictation) {
+        pasteSerial += 1
+        pasteRecord = PasteRecord(
+            serial: pasteSerial,
+            text: text,
+            processID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            pastedAt: Date(),
+            language: dictation.language,
+            noteID: dictation.noteID
+        )
+        pasteWatcher.start()
+    }
+
+    private func forgetPaste() {
+        pasteRecord = nil
+        pasteWatcher.stop()
+    }
+
+    /// The polish shortcut: polishes the last pasted dictation with Apple's
+    /// on-device model and puts the result where it was pasted.
+    private func polishLastDictation() {
+        // A second press, or the key repeating, while one is running.
+        guard !isPolishing else { return }
+        if let refusal = PolishRefusal.check(
+            record: pasteRecord,
+            isBusy: !dictationsInFlight.isEmpty || audioCapture.isCapturing,
+            hasAccessibility: Permission.accessibility.status == .granted,
+            unavailableReason: Polisher.unavailableReason,
+            supportsLanguage: Polisher.supports(language:)
+        ) {
+            // Never the text, only why.
+            Log.transcription.info("Didn't polish: \(refusal.message, privacy: .public)")
+            pill.show(.problem(.productivityFailed(refusal.message)))
+            if refusal == .needsAccessibility { refreshPermissions() }
+            return
+        }
+        guard let record = pasteRecord else { return }
+        isPolishing = true
+        updateIndicator()
+        Task { @MainActor in
+            let message = await self.polish(record)
+            self.isPolishing = false
+            self.updateIndicator()
+            switch message {
+            case .success(let text): self.pill.show(.productivity(text))
+            case .failure(let problem): self.pill.show(.problem(.productivityFailed(problem.text)))
+            }
+        }
+    }
+
+    private struct PolishProblem: Error {
+        let text: String
+    }
+
+    /// Polishes, then replaces. Returns what the pill says.
+    private func polish(_ record: PasteRecord) async -> Result<String, PolishProblem> {
+        let started = ContinuousClock.now
+        let words = isDictionaryLocked ? [] : dictionary.enabledWords
+        let budget = PolishBudget.timeLimit(characters: record.characterCount)
+        let outcome = await polisher.polish(record.text, keeping: words, within: budget)
+        // Only counts, times and outcomes are logged, never the text.
+        let elapsed = DictationTimings.milliseconds(ContinuousClock.now - started)
+        Log.latency.info("Polish of \(record.characterCount, privacy: .public) characters: model \(elapsed, privacy: .public) ms, \(outcome.logName, privacy: .public)")
+
+        switch outcome {
+        case .polished(let text):
+            return await replacePolished(record, with: text)
+        case .unchanged:
+            if pasteRecord?.serial == record.serial { pasteRecord?.isPolished = true }
+            return .success("Polished")
+        case .timedOut, .rejected, .failed:
+            return .failure(PolishProblem(text: "Couldn't polish"))
+        case .unavailable(let reason):
+            return .failure(PolishProblem(text: reason))
+        }
+    }
+
+    /// Selects the pasted text back from the cursor, checks it, and pastes
+    /// the polished text over it. Nothing changes unless the selection is
+    /// exactly what was pasted.
+    private func replacePolished(_ record: PasteRecord, with text: String) async -> Result<String, PolishProblem> {
+        // The shortcut's keys must be up, or the app sees ⌃⌥ with the arrows.
+        await waitForModifierRelease()
+        let outcome = await textInserter.replace(record.text, with: text) { [weak self] in
+            guard let self, let current = self.pasteRecord, current.serial == record.serial,
+                  !current.hasMovedOn, !self.audioCapture.isCapturing, self.dictationsInFlight.isEmpty
+            else { return false }
+            return NSWorkspace.shared.frontmostApplication?.processIdentifier == record.processID
+        }
+        switch outcome {
+        case .replaced:
+            Log.transcription.info("Replaced \(record.characterCount, privacy: .public) characters with \(text.count, privacy: .public) polished ones")
+            if pasteRecord?.serial == record.serial {
+                pasteRecord = PasteRecord(
+                    serial: record.serial,
+                    text: text,
+                    processID: record.processID,
+                    pastedAt: record.pastedAt,
+                    language: record.language,
+                    noteID: record.noteID,
+                    isPolished: true,
+                    hasMovedOn: pasteRecord?.hasMovedOn ?? false
+                )
+            }
+            if let id = record.noteID {
+                do {
+                    try keeper.polished(id, from: record.text, to: text, in: notesStore)
+                    notes.reload()
+                } catch {
+                    Log.notes.error("Couldn't keep the polished text: \(String(describing: error), privacy: .public)")
+                }
+            }
+            return .success("Polished")
+        case .needsAccessibility:
+            refreshPermissions()
+            return .failure(PolishProblem(text: PolishRefusal.needsAccessibility.message))
+        case .movedOn:
+            return .failure(PolishProblem(text: PolishRefusal.movedOn.message))
+        case .notFound:
+            Log.transcription.info("Didn't polish: the selection wasn't the pasted text")
+            return .failure(PolishProblem(text: "Couldn't find the text"))
+        }
     }
 
     // MARK: - Notes
@@ -1220,6 +1384,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.redoShortcut = shortcuts.redoShortcut.displayName
         settings.isDefaultRedoShortcut = shortcuts.redoShortcut.hasSameKeys(as: .controlOptionR)
         settings.redoShortcutNote = shortcuts.redoFailure
+        settings.polishShortcut = shortcuts.polishShortcut.displayName
+        settings.isDefaultPolishShortcut = shortcuts.polishShortcut.hasSameKeys(as: .controlOptionP)
+        settings.polishShortcutNote = shortcuts.polishFailure
         if let plan = shortcuts.plan {
             settings.activeShortcut = plan.active.displayName
             settings.shortcutNote = plan.active == plan.configured
@@ -1253,6 +1420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .note: result = shortcuts.changeNoteShortcut(to: shortcut)
             case .paste: result = shortcuts.changePasteShortcut(to: shortcut)
             case .redo: result = shortcuts.changeRedoShortcut(to: shortcut)
+            case .polish: result = shortcuts.changePolishShortcut(to: shortcut)
             }
             switch result {
             case .applied: settings.recorder = .idle
@@ -1298,6 +1466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onBecomeKey = { [weak self] in
             self?.refreshPermissions()
             self?.settings.correctionsNote = SelfCorrector.unavailableReason
+            self?.settings.polishUnavailableNote = Polisher.unavailableReason
             self?.refreshUsage()
         }
         settings.onResetUsage = { [weak self] in self?.resetUsage() }
@@ -1354,6 +1523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings.cleanup = preferences.cleanup
         settings.correctionsNote = SelfCorrector.unavailableReason
+        settings.polishUnavailableNote = Polisher.unavailableReason
         settings.onRecordShortcut = { [weak self] target in self?.startRecordingShortcut(target) }
         settings.onResetNoteShortcut = { [weak self] in
             self?.resetShortcut(.note, to: .controlOptionS) { $0.changeNoteShortcut(to: $1) }
@@ -1363,6 +1533,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings.onResetRedoShortcut = { [weak self] in
             self?.resetShortcut(.redo, to: .controlOptionR) { $0.changeRedoShortcut(to: $1) }
+        }
+        settings.onResetPolishShortcut = { [weak self] in
+            self?.resetShortcut(.polish, to: .controlOptionP) { $0.changePolishShortcut(to: $1) }
         }
         settings.keepsLastAudio = preferences.keepsLastAudio
         settings.onSetKeepsLastAudio = { [weak self] isOn in self?.setKeepsLastAudio(isOn) }
@@ -1505,7 +1678,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pill.update(
             isListening: audioCapture.isCapturing,
             pendingTranscriptions: dictationsInFlight.count,
-            handsFree: handsFreeStatus
+            handsFree: handsFreeStatus,
+            isPolishing: isPolishing
         )
         let health = AppHealth(
             microphoneMissing: missingPermissions.contains(.microphone),

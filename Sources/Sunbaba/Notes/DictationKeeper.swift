@@ -43,6 +43,24 @@ struct DictationKeeper {
         return try store.saveAsNote(dictation, at: date) ? .saved : .alreadySaved
     }
 
+    /// A dictation was polished from `old` to `new`. The copy in memory and
+    /// History get the new text, and the raw transcript stays. A note gets
+    /// it only while its text is still `old`, so a note edited since is
+    /// never overwritten. With History off and no note, only the copy in
+    /// memory changes.
+    mutating func polished(_ id: UUID, from old: String, to new: String, in store: NotesStore?, at date: Date = Date()) throws {
+        if var dictation = last, dictation.id == id, dictation.cleanedText == old {
+            dictation.cleanedText = new
+            dictation.updatedAt = date
+            last = dictation
+        }
+        guard let store else { return }
+        try store.reviseHistory(id: id, cleanedText: new, at: date)
+        if let note = try store.note(id: id), note.cleanedText == old {
+            try store.revise(id: id, cleanedText: new, at: date)
+        }
+    }
+
     /// Clearing History forgets the copy in memory too.
     mutating func forget() {
         last = nil

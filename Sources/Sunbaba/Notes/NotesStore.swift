@@ -318,6 +318,20 @@ final class NotesStore {
         }
     }
 
+    /// Replaces the cleaned text of a dictation in History, for example once
+    /// it has been polished. The raw transcript is left exactly as it was.
+    /// Returns whether there was an entry with that id.
+    @discardableResult
+    func reviseHistory(id: UUID, cleanedText: String, at date: Date = Date()) throws -> Bool {
+        let statement = try prepare("UPDATE history SET cleaned_text = ?, updated_at = ? WHERE id = ?")
+        defer { sqlite3_finalize(statement) }
+        try bind(cleanedText, at: 1, in: statement)
+        try bind(date, at: 2, in: statement)
+        try bind(id.uuidString, at: 3, in: statement)
+        try run(statement)
+        return changes > 0
+    }
+
     /// The dictations in History, newest first.
     func history() throws -> [Note] {
         let statement = try prepare("SELECT \(Self.columns) FROM history ORDER BY created_at DESC, rowid DESC")
